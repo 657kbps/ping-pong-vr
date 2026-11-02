@@ -152,8 +152,6 @@ func _launch_feed(spin: Vector3) -> void:
 		target.z = 0.0
 	var solution := Trajectory.find_shot(FEED_ORIGIN, target, spin, 14.0, _rng)
 	ball.launch_from(FEED_ORIGIN, solution["velocity"], solution["spin"])
-	if hud != null and not bool(solution["valid"]):
-		hud.show_toast("SOLVER FALLBACK - CHECK TUNING", 2.0)
 
 
 func _reset_ball() -> void:
@@ -204,11 +202,6 @@ func on_table_bounce(speed: float) -> void:
 		_bounced = true
 		_impact_speed = speed
 		_rebound_peak = 0.0
-
-
-func on_paddle_hit(impact_speed: float) -> void:
-	if hud != null:
-		hud.show_toast("PADDLE CONTACT  %.1f m/s" % impact_speed, 0.8)
 
 
 func on_ball_lost() -> void:

@@ -23,7 +23,8 @@ $suites = @(
     @{ Scene = "audio_test"; Result = "AUDIO TEST RESULT" },
     @{ Scene = "haptic_test"; Result = "HAPTIC TEST RESULT" },
     @{ Scene = "cycles_batching_test"; Script = $true; Result = "CYCLES BATCH TEST" },
-    @{ Scene = "dynamic_lighting_test"; Script = $true; Result = "DYNAMIC LIGHTING TEST" }
+    @{ Scene = "dynamic_lighting_test"; Script = $true; Result = "DYNAMIC LIGHTING TEST" },
+    @{ Scene = "material_test"; Script = $true; Result = "MATERIAL TEST RESULT" }
 )
 foreach ($fps in $RenderFps) {
     foreach ($suite in $suites) {

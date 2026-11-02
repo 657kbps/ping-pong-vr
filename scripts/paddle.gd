@@ -474,6 +474,14 @@ func _build_visuals() -> void:
 		var material := source.duplicate() as StandardMaterial3D
 		if material == null:
 			continue
+		# glTF's specular extension is not mapped by every Godot importer.
+		# Keep the moving rubber and walnut matte under the unchanged room lights.
+		if surface_index in [FRONT_RUBBER_SURFACE, BACK_RUBBER_SURFACE]:
+			material.metallic_specular = 0.12
+			material.roughness = maxf(material.roughness, 0.88)
+		elif material.resource_name == "Handle_Wood":
+			material.metallic_specular = 0.2
+			material.roughness = maxf(material.roughness, 0.62)
 		mesh_copy.surface_set_material(surface_index, material)
 		if surface_index == FRONT_RUBBER_SURFACE:
 			front_material = material

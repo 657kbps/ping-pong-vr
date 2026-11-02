@@ -91,9 +91,7 @@ ping-pong-vr/
 │   ├── fixtures/           # 受版本管理的固定输入（例如相机机位）
 │   └── results/            # 本地生成结果，不提交
 ├── tools/                  # 场景生成、美术处理、预览与 APK 构建工具
-├── docs/
-│   ├── history/            # 历史调校与模型更新记录
-│   └── records/            # 留存的烘焙清单与历史测量元数据
+├── docs/                   # 构建、光照与维护说明
 ├── project.godot           # Godot 工程入口
 └── export_presets.cfg      # Android 导出预设，不含签名凭据
 ```
@@ -122,7 +120,6 @@ ping-pong-vr/
 - [重烘焙与模型更新](docs/rebaking.md)：Cycles、金属反射与场景生成流程。
 - [性能与维护](docs/performance.md)：静态合批、背面剔除与验证边界。
 - [球网提示文本](docs/net-notice-texts.md)：界面文字、时机与颜色。
-- [历史记录索引](docs/history/README.md)：旧调校过程与其适用范围。
 
 ## 资源与许可
 

@@ -35,4 +35,4 @@ python tests/performance_summary_test.py
 & $godot --xr-mode off --audio-driver Dummy --rendering-method mobile --rendering-driver d3d12 --resolution 320x240 --path . --scene res://tests/audio_test.tscn -- --no-debug-log
 ```
 
-常规无头回归不代表已验收设备上的声音、轻震、追踪手感或持续帧率。历史调校过程见[历史记录](../docs/history/README.md)，本次执行结果以终端和本地日志为准。
+常规无头回归不代表已验收设备上的声音、轻震、追踪手感或持续帧率。执行结果以终端和本地日志为准。

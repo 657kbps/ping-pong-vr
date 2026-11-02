@@ -26,7 +26,9 @@ func _ready() -> void:
 	await _test_paddle(true)
 	await _test_spin_curve()
 	await _test_shell_contact()
+	_test_table_contact_boundaries()
 	await _test_table_edges()
+	await _test_table_edge_rules()
 	await _test_floor_rest()
 	await _test_serve_hold_and_release()
 	print("PHYSICS TEST RESULT: %d checks, %d failures" % [_checks, _failures])
@@ -285,19 +287,167 @@ func _test_shell_contact() -> void:
 		await get_tree().process_frame
 
 
+func _test_table_contact_boundaries() -> void:
+	var upper_rim := Vector3(-0.7, GameConstants.TABLE_TOP - 0.0004,
+			GameConstants.TABLE_HALF_WIDTH)
+	var shallow_normal := Vector3(0.0, 0.02, 1.0).normalized()
+	_check("shallow upward rim is a playing-surface touch",
+			PingPongBall._is_table_top_contact(upper_rim, shallow_normal))
+	_check("vertical side inside the top tolerance is invalid",
+			not PingPongBall._is_table_top_contact(upper_rim, Vector3.BACK))
+	_check("missing contact normal cannot establish a legal touch",
+			not PingPongBall._is_table_top_contact(upper_rim, Vector3.ZERO))
+	_check("downward normal cannot establish a legal touch",
+			not PingPongBall._is_table_top_contact(upper_rim, Vector3.DOWN))
+	_check("positive normal below the thin top band is invalid",
+			not PingPongBall._is_table_top_contact(upper_rim - Vector3.UP * 0.001,
+					shallow_normal))
+	_check("positive normal outside the actual table is invalid",
+			not PingPongBall._is_table_top_contact(upper_rim + Vector3.BACK * 0.002,
+					shallow_normal))
+
+
 func _test_table_edges() -> void:
-	var ball := await _make_ball(Vector3(-1.60, 0.75, 0.30), Vector3(3.0, 0.0, 0.0))
-	var state := {"bounces": 0, "edges": 0}
-	ball.table_bounced.connect(func(_p, _s, _side): state["bounces"] = int(state["bounces"]) + 1)
-	ball.table_edge_touched.connect(func(_p, _s, _n): state["edges"] = int(state["edges"]) + 1)
-	for _i in range(80):
+	# At 180 Hz the shallow rim contact has normal.y ~= 0.24 and the
+	# event's ball centre has already moved beyond width + radius. Both
+	# the old 0.55 normal cutoff and a centre-only bounds check reject it.
+	for direction in [-1.0, 1.0]:
+		await _table_contact_case("width upper rim %+.0f" % direction,
+				Vector3(-0.7, 0.85, direction * (GameConstants.TABLE_HALF_WIDTH + 0.018)),
+				Vector3(0.0, -2.0, 0.0), true)
+		await _table_contact_case("length upper rim %+.0f" % direction,
+				Vector3(direction * (GameConstants.TABLE_HALF_LENGTH + 0.018), 0.85, 0.3),
+				Vector3(0.0, -2.0, 0.0), true)
+		# A side only 2 mm below the top must remain invalid, including an
+		# upward-moving approach. Height or enlarged table bounds alone fail.
+		for vertical_speed in [0.0, 0.1]:
+			await _table_contact_case("width vertical side %+.0f vy=%.1f" % [direction, vertical_speed],
+					Vector3(-0.7, GameConstants.TABLE_TOP - 0.002,
+						direction * (GameConstants.TABLE_HALF_WIDTH + 0.06)),
+					Vector3(0.0, vertical_speed, -direction * 3.0), false)
+			await _table_contact_case("length vertical side %+.0f vy=%.1f" % [direction, vertical_speed],
+					Vector3(direction * (GameConstants.TABLE_HALF_LENGTH + 0.06),
+						GameConstants.TABLE_TOP - 0.002, 0.3),
+					Vector3(-direction * 3.0, vertical_speed, 0.0), false)
+		await _table_contact_case("vertical side inside 1 mm band %+.0f" % direction,
+				Vector3(-0.7, GameConstants.TABLE_TOP - 0.0005,
+					direction * (GameConstants.TABLE_HALF_WIDTH + 0.025)),
+				Vector3(0.0, 0.0, -direction * 3.0), false)
+		for z_direction in [-1.0, 1.0]:
+			await _table_contact_case("upper corner %+.0f/%+.0f" % [direction, z_direction],
+					Vector3(direction * (GameConstants.TABLE_HALF_LENGTH + 0.012), 0.85,
+						z_direction * (GameConstants.TABLE_HALF_WIDTH + 0.012)),
+					Vector3(0.0, -2.0, 0.0), true)
+	await _table_contact_case("table underside",
+			Vector3(-0.7, GameConstants.TABLE_TOP - GameConstants.TABLE_THICKNESS - 0.06, 0.3),
+			Vector3(0.0, 3.0, 0.0), false)
+	await _table_contact_case("clear miss beyond upper rim",
+			Vector3(-0.7, 0.85, GameConstants.TABLE_HALF_WIDTH + 0.035),
+			Vector3(0.0, -2.0, 0.0), false, false)
+
+
+func _table_contact_case(label: String, position: Vector3, initial_velocity: Vector3,
+		legal: bool, expect_contact: bool = true) -> void:
+	var ball := await _make_ball(position, initial_velocity)
+	var state := {"bounces": 0, "edges": 0, "side": 0, "normal": Vector3.ZERO}
+	ball.table_bounced.connect(func(_p, _s, side):
+		state["bounces"] = int(state["bounces"]) + 1
+		state["side"] = side
+		state["normal"] = ball.last_table_normal
+	)
+	ball.table_edge_touched.connect(func(_p, _s, normal):
+		state["edges"] = int(state["edges"]) + 1
+		state["normal"] = normal
+	)
+	for _i in range(24):
 		await get_tree().physics_frame
-		if int(state["edges"]) > 0:
-			break
-	_check("table side is not a legal bounce", int(state["bounces"]) == 0
-			and int(state["edges"]) == 1,
-			"bounces=%d edges=%d" % [state["bounces"], state["edges"]])
+	var expected_bounces := 1 if expect_contact and legal else 0
+	var expected_edges := 1 if expect_contact and not legal else 0
+	_check(label + " classifies exactly once",
+			int(state["bounces"]) == expected_bounces and int(state["edges"]) == expected_edges,
+			"bounces=%d edges=%d normal=%s" % [state["bounces"], state["edges"], state["normal"]])
+	_check(label + " updates only legal bounce counters",
+			ball.bounces_since_hit == expected_bounces
+			and ball.player_bounces_since_hit + ball.ai_bounces_since_hit == expected_bounces
+			and (not legal or int(state["side"]) == GameConstants.side_from_x(position.x)))
 	ball.queue_free()
+	await get_tree().process_frame
+
+
+func _drop_rim_for_match(controller: MatchController, x: float) -> PingPongBall:
+	var ball := await _make_ball(Vector3(x, 0.85, GameConstants.TABLE_HALF_WIDTH + 0.018),
+			Vector3(0.0, -2.0, 0.0))
+	controller.ball = ball
+	ball.table_bounced.connect(controller.on_table_bounce)
+	ball.table_edge_touched.connect(controller.on_table_edge_touched)
+	ball.floor_bounced.connect(controller.on_floor_bounce)
+	for _i in range(24):
+		await get_tree().physics_frame
+	return ball
+
+
+func _test_table_edge_rules() -> void:
+	var hud := GameHUD.new()
+	add_child(hud)
+	var controller := MatchController.new()
+	add_child(controller)
+	controller.set_process(false)
+	controller.hud = hud
+	controller.phase = MatchController.Phase.RALLY
+	controller.last_hitter_side = GameConstants.SIDE_PLAYER
+	var ball := await _drop_rim_for_match(controller, 0.7)
+	_check("receiver upper rim keeps the rally alive",
+			controller.phase == MatchController.Phase.RALLY
+			and controller.bounces_since_hit == 1
+			and controller.last_bounce_side == GameConstants.SIDE_AI
+			and controller.player_score == 0 and controller.ai_score == 0)
+	for _i in range(120):
+		await get_tree().physics_frame
+		if controller.phase == MatchController.Phase.POINT:
+			break
+	_check("unreturned upper rim awards the hitter on real floor contact",
+			controller.phase == MatchController.Phase.POINT
+			and controller.player_score == 1 and controller.ai_score == 0)
+	ball.queue_free()
+	await get_tree().process_frame
+
+	for net_touch in [false, true]:
+		controller.phase = MatchController.Phase.RALLY
+		controller.player_score = 0
+		controller.ai_score = 0
+		controller.last_hitter_side = GameConstants.SIDE_PLAYER
+		controller.server = 0
+		controller.serve_shot = true
+		controller.serve_first_own_bounce = false
+		controller.serve_net_touch = false
+		controller.bounces_since_hit = 0
+		controller.last_bounce_side = 0
+		var own_ball := await _drop_rim_for_match(controller, -0.7)
+		_check("serve own-side upper rim is the first legal bounce net=%s" % net_touch,
+				controller.phase == MatchController.Phase.RALLY
+				and controller.serve_first_own_bounce and controller.bounces_since_hit == 1
+				and controller.last_bounce_side == GameConstants.SIDE_PLAYER)
+		own_ball.queue_free()
+		await get_tree().process_frame
+		if net_touch:
+			controller.on_net_touch(Vector3(0.0, GameConstants.NET_TOP, 0.0), 2.0)
+		var receiver_ball := await _drop_rim_for_match(controller, 0.7)
+		if net_touch:
+			_check("net serve with receiver upper rim is a scoreless LET",
+					controller.phase == MatchController.Phase.POINT
+					and controller.player_score == 0 and controller.ai_score == 0
+					and hud.get_status_text() == "LET")
+		else:
+			_check("serve upper rims on both sides enter normal rally",
+					controller.phase == MatchController.Phase.RALLY
+					and not controller.serve_shot and not controller.serve_first_own_bounce
+					and controller.bounces_since_hit == 1
+					and controller.last_bounce_side == GameConstants.SIDE_AI
+					and controller.player_score == 0 and controller.ai_score == 0)
+		receiver_ball.queue_free()
+		await get_tree().process_frame
+	controller.queue_free()
+	hud.queue_free()
 	await get_tree().process_frame
 
 

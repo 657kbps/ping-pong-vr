@@ -440,7 +440,7 @@ func _award_point(side: int, reason: String) -> void:
 		var player_scored := side == GameConstants.SIDE_PLAYER
 		var title := "得分！" if player_scored else "失分"
 		var color := POINT_WIN_COLOR if player_scored else POINT_LOSS_COLOR
-		var message := "得分！" if player_scored else "失分 · " + _short_reason(reason)
+		var message := "得分！" if player_scored else _short_reason(reason)
 		hud.set_status(title, reason, color)
 		hud.show_reason(message, POINT_PAUSE, color)
 		hud.pulse_score()
@@ -464,7 +464,7 @@ func _call_let(reason: String) -> void:
 		ai.set_rally_active(false)
 	if hud != null:
 		hud.set_status("LET", reason, SERVE_NOTICE_COLOR)
-		hud.show_reason(_short_reason(reason) + " · 重发", 1.85, SERVE_NOTICE_COLOR)
+		hud.show_reason(_short_reason(reason), 1.85, SERVE_NOTICE_COLOR)
 	phase_changed.emit(phase)
 
 
@@ -500,7 +500,7 @@ func _finish_game() -> void:
 		var title := "比赛获胜" if player_won else "比赛结束"
 		var color := POINT_WIN_COLOR if player_won else POINT_LOSS_COLOR
 		hud.set_status(title, "%d : %d" % [player_games, ai_games], color)
-		hud.show_reason(title, 4.0, color)
+		hud.show_reason(title, 0.0, color)
 		hud.pulse_score()
 	game_over.emit(GameConstants.SIDE_PLAYER if player_games > ai_games else GameConstants.SIDE_AI)
 	phase_changed.emit(phase)
@@ -527,8 +527,6 @@ func set_difficulty(level: int) -> void:
 	if ai != null:
 		ai.set_difficulty(difficulty)
 	_update_hud_score()
-	if hud != null:
-		hud.show_toast("AI DIFFICULTY: %s" % ai.get_difficulty_name(), 1.8)
 
 
 func toggle_pause() -> void:
@@ -543,7 +541,7 @@ func toggle_pause() -> void:
 		if human != null:
 			human.block_serve_until_release()
 			human.set_paused(false)
-		if hud != null:
+		if hud != null and phase != Phase.GAME_OVER:
 			hud.set_status(_saved_status_main, _saved_status_sub, _saved_status_color)
 			hud.clear_notice()
 		phase_changed.emit(phase)
@@ -560,7 +558,7 @@ func toggle_pause() -> void:
 		ai.set_paused(true)
 	if human != null:
 		human.set_paused(true)
-	if hud != null:
+	if hud != null and _paused_phase != Phase.GAME_OVER:
 		hud.set_status("暂停", "", Color(0.94, 0.88, 0.72))
 		hud.show_reason("暂停", 0.0, Color(0.94, 0.88, 0.72))
 	phase_changed.emit(phase)
@@ -577,25 +575,29 @@ func _short_reason(reason: String) -> String:
 	if "reached over" in text:
 		return "越网击球"
 	if "double hit" in text:
-		return "连续击球"
+		return "连击"
 	if "volley" in text:
-		return "凌空击球"
+		return "未落台击球"
 	if "illegal serve" in text:
 		return "发球违例"
-	if "serve bounced twice" in text or "own side" in text:
-		return "未过网"
+	if "serve bounced twice" in text or ("serve" in text and "own side" in text):
+		return "发球失误"
+	if "own side" in text:
+		return "回球失误"
 	if "double bounce" in text:
 		return "二次落台"
+	if "missed the serve" in text:
+		return "接球失误"
 	if "receiver" in text:
-		return "未能接回"
+		return "回球失误"
 	if "edge" in text:
-		return "发球碰边" if "serve" in text else "出界"
+		return "发球碰边" if serve_shot or "serve" in text else "回球出界"
 	if "before it bounces" in text:
 		return "抛球落台"
 	if "serve missed" in text:
 		return "发球失败"
-	if "out" in text:
-		return "出界"
 	if "stuck" in text:
-		return "回合超时"
+		return "发球超时"
+	if "out" in text:
+		return "发球出界" if serve_shot else "回球出界"
 	return "回球失误"

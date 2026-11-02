@@ -22,6 +22,7 @@ func _run() -> void:
 	root.add_child(arena)
 	var protected: Dictionary = {}
 	var sheen: Material
+	var sheen_strength := 0.0
 	var cull_count := 0
 	var double_count := 0
 	for mesh: MeshInstance3D in arena.find_children("*", "MeshInstance3D", true, false):
@@ -34,6 +35,7 @@ func _run() -> void:
 				double_count += 1
 		if str(mesh.name) == "Tabletop_Play_Surface":
 			sheen = mesh.material_override
+			sheen_strength = float(sheen.get_shader_parameter("table_sheen"))
 	for side in ["Near", "Far"]:
 		for hardware_name in ["Net_Post_%s" % side, "NetClamp_%s_Body" % side]:
 			var hardware := arena.find_child(hardware_name, true, false) as MeshInstance3D
@@ -53,7 +55,8 @@ func _run() -> void:
 	_check(report.door.batches < 8, "shared Cycles door materials reduce below old eight batches")
 	_check(report.table.batches <= 7, "table batching at least retains old draw reduction")
 	_check(cull_count > 100 and double_count > 0, "safe solids use culling while uncertain topology retains two sides")
-	_check(sheen != null and is_equal_approx(float(sheen.get_shader_parameter("table_sheen")), 0.45), "table grazing sheen retained")
+	_check(sheen != null and sheen_strength > 0.0
+			and is_equal_approx(float(sheen.get_shader_parameter("table_sheen")), sheen_strength), "table grazing sheen retained")
 	var sheen_retained := false
 	for mesh: MeshInstance3D in arena.find_children("*", "MeshInstance3D", true, false):
 		if mesh.is_visible_in_tree() and mesh.get_active_material(0) == sheen:

@@ -81,8 +81,13 @@ var last_contact_normal := Vector3.ZERO
 var last_contact_position := Vector3.ZERO
 var last_contact_paddle = null
 var _last_contact_impulse := Vector3.ZERO
+# Jolt rounds this 50 mm box by ~0.5 mm. Keep that upper rim within the
+# playing surface without admitting the vertical side (which has normal.y=0).
+const TABLE_TOP_CONTACT_TOLERANCE := 0.001
+const TABLE_UP_NORMAL_EPSILON := 0.0001
 var last_table_normal := Vector3.ZERO
 var last_table_position := Vector3.ZERO
+var _table_contacts: Dictionary = {}
 var _trail_points: Array = []
 var _trail_mesh: ImmediateMesh
 var _trail_instance: MeshInstance3D
@@ -175,6 +180,9 @@ func _reset_ball_tracking() -> void:
 	_paddle_hit_ms.clear()
 	_last_accepted_paddle_id = 0
 	_solver_paddle_contacts.clear()
+	_table_contacts.clear()
+	last_table_normal = Vector3.ZERO
+	last_table_position = Vector3.ZERO
 	last_contact_paddle = null
 	last_contact_normal = Vector3.ZERO
 	last_contact_position = Vector3.ZERO
@@ -364,6 +372,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	last_contact_paddle = null
 	_last_contact_impulse = Vector3.ZERO
 	last_table_normal = Vector3.ZERO
+	last_table_position = Vector3.ZERO
+	_table_contacts.clear()
 	_solver_paddle_contacts.clear()
 	for contact_index in range(state.get_contact_count()):
 		var collider := state.get_contact_collider_object(contact_index)
@@ -378,8 +388,28 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 					_solver_paddle_contacts[last_contact_paddle.get_instance_id()] = true
 				_last_contact_impulse = state.get_contact_impulse(contact_index)
 			elif collider.is_in_group("table"):
-				last_table_normal = normal
-				last_table_position = contact_point
+				# local_position is the BALL witness and can penetrate the box.
+				# collider_position is the table witness in world coordinates.
+				var surface_point := state.get_contact_collider_position(contact_index)
+				var top_contact := _is_table_top_contact(surface_point, normal)
+				var collider_id := collider.get_instance_id()
+				var previous: Dictionary = _table_contacts.get(collider_id, {})
+				# A manifold may include both the upper rim and the side. A later
+				# side contact must not overwrite evidence of a legal top touch.
+				if previous.is_empty() or (top_contact and not bool(previous["top"])):
+					_table_contacts[collider_id] = {
+						"normal": normal, "position": surface_point, "top": top_contact,
+					}
+
+
+static func _is_table_top_contact(surface_point: Vector3, normal: Vector3) -> bool:
+	# Judge the surface actually touched, not the centre after integration:
+	# a shallow edge rebound can already be below/outside the table here.
+	# Any upward rim normal is valid; vertical sides and the underside are not.
+	return normal.y > TABLE_UP_NORMAL_EPSILON \
+			and absf(surface_point.y - GameConstants.TABLE_TOP) <= TABLE_TOP_CONTACT_TOLERANCE \
+			and absf(surface_point.x) <= GameConstants.TABLE_HALF_LENGTH + TABLE_TOP_CONTACT_TOLERANCE \
+			and absf(surface_point.z) <= GameConstants.TABLE_HALF_WIDTH + TABLE_TOP_CONTACT_TOLERANCE
 
 
 func _refresh_paddle_contact_episodes() -> void:
@@ -568,15 +598,13 @@ func _on_body_entered(body: Node) -> void:
 		return
 
 	if body.is_in_group("table"):
-		var top_surface := GameConstants.TABLE_TOP + GameConstants.BALL_RADIUS
-		var on_top_area := absf(global_position.x) <= GameConstants.TABLE_HALF_LENGTH + GameConstants.BALL_RADIUS \
-				and absf(global_position.z) <= GameConstants.TABLE_HALF_WIDTH + GameConstants.BALL_RADIUS
-		# Trust the engine contact normal instead of a height guess.  A top
-		# surface contact points up; a side/edge contact points sideways.
-		var top_contact := last_table_normal.length() > 0.01 \
-				and last_table_normal.dot(Vector3.UP) > 0.55
-		if on_top_area and top_contact and global_position.y >= top_surface - 0.055:
-			var side := GameConstants.side_from_x(global_position.x)
+		var contact: Dictionary = _table_contacts.get(body.get_instance_id(), {})
+		if contact.is_empty():
+			return
+		last_table_normal = contact["normal"]
+		last_table_position = contact["position"]
+		if bool(contact["top"]):
+			var side := GameConstants.side_from_x(last_table_position.x)
 			bounces_since_hit += 1
 			last_bounce_side = side
 			if side == GameConstants.SIDE_AI:

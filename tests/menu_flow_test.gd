@@ -107,8 +107,19 @@ func _ready() -> void:
 		match_controller._award_point(GameConstants.SIDE_PLAYER, "Ball out.")
 		match_controller._finish_game()
 	_check(match_controller.player_games == 3 and match_controller.phase == MatchController.Phase.GAME_OVER, "best of five ends at three game wins")
+	_check(hud._score_label.text == "你 11:0 对手" and hud._match_label.text == "总比分 3:0", "wall shows point score and total games in requested format")
+	hud._process(120.0)
+	_check(hud._notice_root.visible and hud._status_label.text == "比赛获胜" and hud._notice_persistent, "victory notice survives time until a new match")
+	game._on_pause_requested()
+	_check(menu.visible and hud._status_label.text == "比赛获胜", "post-match menu preserves victory notice")
+	_check(menu.intersect_ray(eye, hud._notice_root.global_position - eye).is_empty(), "post-match menu does not obscure victory notice")
+	game._on_pause_requested()
+	_check(match_controller.phase == MatchController.Phase.GAME_OVER and hud._notice_root.visible
+			and hud._status_label.text == "比赛获胜" and hud._notice_root.position.is_equal_approx(GameHUD.NOTICE_POSITION),
+			"closing post-match menu preserves victory notice and restores its net position")
 	game._on_pause_requested()
 	game._on_menu_start_requested(4, "right")
+	_check(not hud._notice_root.visible and not hud._notice_persistent, "new match clears the final result notice")
 	_check(match_controller.games_to_win == 4 and match_controller.player_games == 0
 			and match_controller.ai_games == 0 and match_controller.player_score == 0, "restart resets whole match and applies best of seven")
 	match_controller._begin_serve()
@@ -119,15 +130,34 @@ func _ready() -> void:
 	match_controller.last_hitter_side = GameConstants.SIDE_PLAYER
 	match_controller.serve_shot = false
 	match_controller.on_table_bounce(Vector3(-0.5, GameConstants.TABLE_TOP, 0.0), 2.0, GameConstants.SIDE_PLAYER)
-	_check(hud._status_label.text == "失分 · 未过网", "own-side return displays 未过网")
+	_check(hud._status_label.text == "回球失误", "own-side return uses the match term without a loss prefix")
 	_check(hud._status_label.modulate == MatchController.POINT_LOSS_COLOR, "lost point uses orange text")
 	_check(match_controller._short_reason("Illegal serve - it must bounce on your side first.") == "发球违例", "illegal serve reason is short")
-	_check(match_controller._short_reason("The serve landed on the server's own side.") == "未过网", "failed serve crossing uses 未过网")
+	_check(match_controller._short_reason("The serve landed on the server's own side.") == "发球失误", "own-side serve uses the standard serve-fault term")
+	var reason_cases := [
+		["The receiver missed the serve.", "接球失误"],
+		["The receiver could not return the ball.", "回球失误"],
+		["Double bounce - point.", "二次落台"],
+		["The ball hit the table edge and went out.", "回球出界"],
+		["Serve hit the table edge.", "发球碰边"],
+		["Serve missed - toss again.", "发球失败"],
+		["Ball out.", "回球出界"],
+	]
+	for reason_case in reason_cases:
+		_check(match_controller._short_reason(reason_case[0]) == reason_case[1],
+				"reason copy uses match term: " + reason_case[1])
 	match_controller.phase = MatchController.Phase.RALLY
 	match_controller._call_let("LET - the serve clipped the net.")
-	_check(hud._status_label.text == "发球触网 · 重发" and hud._status_label.modulate == Color.WHITE, "let serve uses short white replay notice")
+	_check(hud._status_label.text == "发球触网" and hud._status_label.modulate == Color.WHITE, "let serve has no replay suffix")
 	hud._process(3.0)
 	_check(not hud._notice_root.visible, "temporary reasons expire")
+	match_controller.phase = MatchController.Phase.RALLY
+	match_controller._rally_timer = MatchController.RALLY_TIMEOUT
+	var score_before_timeout := Vector2i(match_controller.player_score, match_controller.ai_score)
+	match_controller._process(0.1)
+	_check(hud._status_label.text == "发球超时" and match_controller.phase == MatchController.Phase.POINT
+			and Vector2i(match_controller.player_score, match_controller.ai_score) == score_before_timeout,
+			"timeout uses requested notice and restarts without awarding points")
 	ball.launch_from(Vector3(-0.8, 1.3, 0.0), Vector3(2.0, 1.0, 0.0), Vector3.ZERO)
 	match_controller.phase = MatchController.Phase.RALLY
 	game._on_pause_requested()
@@ -142,7 +172,34 @@ func _ready() -> void:
 	match_controller.last_hitter_side = GameConstants.SIDE_PLAYER
 	var ai_points_before := match_controller.ai_score
 	match_controller.on_paddle_hit(human.paddle, Vector3(-1.0, 1.0, 0.0), 2.0, Vector3.LEFT)
-	_check(match_controller.ai_score == ai_points_before + 1 and hud._status_label.text == "失分 · 连续击球", "a genuine second strike still loses the point")
+	_check(match_controller.ai_score == ai_points_before + 1 and hud._status_label.text == "连击", "a genuine second strike still loses the point")
+	match_controller.phase = MatchController.Phase.RALLY
+	match_controller._hit_lock = 0.0
+	match_controller.last_hitter_side = GameConstants.SIDE_AI
+	match_controller.last_bounce_side = 0
+	match_controller.serve_shot = false
+	match_controller.on_paddle_hit(human.paddle, Vector3(-1.0, 1.0, 0.0), 2.0, Vector3.LEFT)
+	_check(hud._status_label.text == "未落台击球", "intercepting before the receiver bounce uses the clearance term")
+	hud.clear_notice()
+	human.set_paddle_hand("left")
+	match_controller.set_difficulty(3)
+	_check(not hud._notice_root.visible, "hand and difficulty changes no longer show toasts")
+	match_controller.games_to_win = 1
+	match_controller.player_games = 0
+	match_controller.ai_games = 0
+	match_controller.player_score = 0
+	match_controller.ai_score = 10
+	match_controller.phase = MatchController.Phase.RALLY
+	match_controller._award_point(GameConstants.SIDE_AI, "Ball out.")
+	match_controller._process(MatchController.POINT_PAUSE + 0.1)
+	hud._process(120.0)
+	_check(match_controller.phase == MatchController.Phase.GAME_OVER and hud._notice_root.visible
+			and hud._status_label.text == "比赛结束" and hud._notice_persistent, "defeat notice also persists")
+	game._on_pause_requested()
+	_check(menu.visible and hud._status_label.text == "比赛结束", "post-match menu preserves defeat notice")
+	_check(menu.intersect_ray(eye, hud._notice_root.global_position - eye).is_empty(), "post-match menu does not obscure defeat notice")
+	game._on_menu_start_requested(1, "right")
+	_check(not hud._notice_root.visible, "restart clears defeat notice")
 
 	# Verify fixed physical controller roles and continuous rotation around the head.
 	human.recenter()

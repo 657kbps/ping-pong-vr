@@ -254,7 +254,6 @@ func _connect_signals() -> void:
 	_ball.left_play_area.connect(_on_ball_left_play_area)
 
 	_human.pause_requested.connect(_on_pause_requested)
-	_human.hand_changed.connect(_on_hand_changed)
 
 	if not test_mode and _match != null:
 		_match.point_awarded.connect(_on_point_awarded)
@@ -280,19 +279,16 @@ func _on_match_phase_changed(new_phase: int) -> void:
 		_menu.show_menu(true)
 	elif new_phase != MatchController.Phase.MENU:
 		_menu.hide_menu()
+	if _hud != null:
+		_hud.set_notice_above_menu(new_phase == MatchController.Phase.PAUSED)
 
 
 func _on_pause_requested() -> void:
 	if test_mode:
-		_hud.show_toast("TEST RANGE - GRIP / B-Y RESET", 1.6)
 		return
 	if _match != null:
 		_match.toggle_pause()
 	_sound.play_ui_click()
-
-
-func _on_hand_changed(hand_name: String) -> void:
-	_hud.show_toast("PADDLE HAND: %s" % hand_name.to_upper(), 1.6)
 
 
 func _on_table_bounced(world_position: Vector3, speed: float, side: int) -> void:
@@ -332,8 +328,6 @@ func _on_paddle_hit(paddle, contact: Vector3, impact_speed: float, normal: Vecto
 	if paddle == _human.paddle:
 		_human.haptic_paddle_hit(impact_speed)
 	if test_mode:
-		if _test_range != null:
-			_test_range.on_paddle_hit(impact_speed)
 		return
 	_match.on_paddle_hit(paddle, contact, impact_speed, normal)
 

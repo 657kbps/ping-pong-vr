@@ -94,6 +94,11 @@ func set_status(main_text: String, sub_text: String, color: Color = NOTICE_COLOR
 	# match controller explicitly calls show_reason for important events.
 
 
+func set_notice_above_menu(value: bool) -> void:
+	if is_instance_valid(_notice_root):
+		_notice_root.position = Vector3(0.0, 2.20, 0.0) if value else NOTICE_POSITION
+
+
 func show_toast(text: String, duration: float = 1.6) -> void:
 	show_reason(_localize_legacy(text), duration)
 
@@ -104,11 +109,11 @@ func show_reason(text: String, duration: float = 1.8, color: Color = NOTICE_COLO
 	if text.strip_edges().is_empty():
 		clear_notice()
 		return
-	# A transient toast must not erase a pause notice before resume clears it.
+	# Transient messages must not erase a pause or final match result.
 	if _notice_persistent and duration > 0.0:
 		return
 	_showing_reason = true
-	_notice_root.position = Vector3(0.0, 2.20, 0.0) if text == "暂停" else NOTICE_POSITION
+	set_notice_above_menu(text == "暂停")
 	_status_label.text = _localize_legacy(text)
 	_status_label.modulate = color
 	_sub_label.text = ""
@@ -162,8 +167,8 @@ func _process(delta: float) -> void:
 func _refresh_scores() -> void:
 	if not is_instance_valid(_score_label):
 		return
-	_score_label.text = _header if not _header.is_empty() else "玩家   %d : %d   对手" % [_player_score, _ai_score]
-	_match_label.text = "局数   %d : %d" % [_player_games, _ai_games]
+	_score_label.text = _header if not _header.is_empty() else "你 %d:%d 对手" % [_player_score, _ai_score]
+	_match_label.text = "总比分 %d:%d" % [_player_games, _ai_games]
 	_format_label.text = ""
 	if _lab_mode:
 		_match_label.text = "物理实验"
@@ -254,22 +259,19 @@ func _localize_legacy(text: String) -> String:
 		"PHYSICS LAB": "物理实验", "VIEW RECENTERED": "视角已居中",
 		"HOLD FREE-HAND TRIGGER TO GET A BALL": "按住空闲手扳机取球",
 		"DIFFICULTY IS DISABLED IN THE TEST RANGE": "训练场不使用难度设置",
-		"TEST RANGE - GRIP / B-Y RESET": "训练场：握键或 B/Y 重置",
-		"SOLVER FALLBACK - CHECK TUNING": "轨迹求解回退，请检查参数",
 		"DROP 30 CM": "落球 30 厘米", "DROP 100 CM": "落球 100 厘米",
 		"TOPSPIN LOOP": "上旋球", "BACKSPIN FLOAT": "下旋球",
 		"SIDESPIN CURVE": "侧旋球", "RALLY FEED": "连续喂球", "SERVE PRACTICE": "发球练习",
-		"PADDLE HAND: RIGHT": "常用手：右手", "PADDLE HAND: LEFT": "常用手：左手",
 	}
 	if translations.has(text):
 		return translations[text]
 	var result := text
 	for source in ["DROP 100 CM", "DROP 30 CM", "TOPSPIN LOOP", "BACKSPIN FLOAT", "SIDESPIN CURVE", "RALLY FEED", "SERVE PRACTICE"]:
 		result = result.replace(source, translations[source])
-	for pair in [["PADDLE CONTACT", "球拍触球"], ["BOUNCE", "回弹"], ["Impact", "碰撞速度"],
+	for pair in [["BOUNCE", "回弹"], ["Impact", "碰撞速度"],
 			["Target", "目标"], ["Falling...", "下落中"], ["BALL", "球速"],
 			["Spin", "旋转"], ["Bounces", "弹跳次数"], ["A/X mode", "A/X 切换模式"],
-			["AI DIFFICULTY:", "对手级别："], ["RUBBER:", "胶皮："],
+			["RUBBER:", "胶皮："],
 			["BEGINNER", "简单"], ["EASY", "简单"], ["NORMAL", "普通"],
 			["PRO", "专业"], ["MASTER", "大师"]]:
 		result = result.replace(pair[0], pair[1])

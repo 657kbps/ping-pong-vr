@@ -349,13 +349,6 @@ Godot 导入：
   --scene res://tests/runtime_test.tscn -- --no-debug-log
 ```
 
-历史验收记录（2026-11-03，数值保留供追溯；本次整理的验证结果另见 `records/project-cleanup-validation.md`）：
-
-- `hall_environment_test`：66 checks，0 failures
-- `runtime_test`：125 checks，0 failures
-- `soft_net_test`：11 checks，0 failures
-- 历史对比误差：[rebake_metrics.json](records/rebake_metrics.json)；原始截图属于本地生成结果。
-
 ## 9. 维护注意事项
 
 1. **修改静态几何或 Blender 灯光后必须重新烘焙。** 只改 Godot 端材质或 AreaLight3D 不会更新静态图集。
@@ -380,5 +373,3 @@ Godot 导入：
 | [`scripts/main.gd`](../scripts/main.gd) | Cycles 静态合批、VR 静态光照优化 |
 | [`scripts/static_lighting_optimizer.gd`](../scripts/static_lighting_optimizer.gd) | 静态/动态层分离 |
 | [`scenes/arena.tscn`](../scenes/arena.tscn) | 运行时静态场景，两盏 AreaLight3D 和日光 Environment |
-| [历史烘焙清单](records/bake_manifest.json) | 留存的烘焙参数与网格列表；新烘焙仍输出至 `tests/results/cycles-match/` |
-| [历史误差记录](records/rebake_metrics.json) | 历史同机位测量，非当前运行结论 |

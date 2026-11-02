@@ -19,7 +19,7 @@
 | [大厅 GLB](../assets/models/ping_pong_hall_environment_lightmap_ready.glb) | [大厅 EXR](../assets/lightmaps/cycles_hall.exr) | [大厅 AgX PNG](../assets/lightmaps/cycles_hall_agx.png) |
 | [球台 GLB](../assets/models/ping_pong_table.glb) | [球台 EXR](../assets/lightmaps/cycles_table.exr) | [球台 AgX PNG](../assets/lightmaps/cycles_table_agx.png) |
 
-4. 检查[历史烘焙清单](records/bake_manifest.json)的源文件、网格列表、图集大小及烘焙参数；该清单用于溯源，不是 Cycles 运行时合批的加载依赖。新烘焙会生成 `tests/results/cycles-match/bake_manifest.json`，验收后可另行归档。
+4. 检查本次生成的 `tests/results/cycles-match/bake_manifest.json` 中的源文件、网格列表、图集大小及烘焙参数；该清单用于溯源，不是 Cycles 运行时合批的加载依赖。
 5. 在 Godot 重新导入，保留导入 LOD 和 UV2。不要重新 unwrap 当前 Cycles 网格；UV2 已经指向最终烘焙图集。默认画面使用 AgX PNG，因此只替换 EXR 不会更新默认显示效果。
 
 在项目根目录执行导入；Godot 需自行安装，下列本机缓存路径可替换为实际引擎路径：

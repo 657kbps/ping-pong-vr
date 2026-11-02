@@ -78,7 +78,7 @@ static func apply_meshes(wrapper: Node3D, atlas_path: String) -> bool:
 		mesh.material_override = selected
 		if display_referred and str(mesh.name).contains("Tabletop_Play_Surface"):
 			var tabletop := selected.duplicate() as ShaderMaterial
-			tabletop.set_shader_parameter("table_sheen", 0.45)
+			tabletop.set_shader_parameter("table_sheen", 0.35)
 			mesh.material_override = tabletop
 		mesh.layers = 1
 	return true
