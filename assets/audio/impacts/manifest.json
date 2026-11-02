@@ -1,0 +1,101 @@
+{
+  "format": "48000 Hz, mono, signed 16-bit PCM",
+  "clips": [
+    {
+      "file": "table_01.wav",
+      "material": "table",
+      "source": "local_mp3",
+      "source_start_seconds": 1.148979,
+      "duration_seconds": 0.135,
+      "peak_dbfs": -2.158,
+      "source_wav_sha256": "cfa67bc46df28738ce523f7099e36ebe044a65829b3cb5bf308e726ab8d18064"
+    },
+    {
+      "file": "table_02.wav",
+      "material": "table",
+      "source": "local_mp3",
+      "source_start_seconds": 1.64,
+      "duration_seconds": 0.135,
+      "peak_dbfs": -2.158,
+      "source_wav_sha256": "cfa67bc46df28738ce523f7099e36ebe044a65829b3cb5bf308e726ab8d18064"
+    },
+    {
+      "file": "table_03.wav",
+      "material": "table",
+      "source": "local_mp3",
+      "source_start_seconds": 2.043,
+      "duration_seconds": 0.135,
+      "peak_dbfs": -2.158,
+      "source_wav_sha256": "cfa67bc46df28738ce523f7099e36ebe044a65829b3cb5bf308e726ab8d18064"
+    },
+    {
+      "file": "table_04.wav",
+      "material": "table",
+      "source": "local_mp3",
+      "source_start_seconds": 2.382,
+      "duration_seconds": 0.135,
+      "peak_dbfs": -2.158,
+      "source_wav_sha256": "cfa67bc46df28738ce523f7099e36ebe044a65829b3cb5bf308e726ab8d18064"
+    },
+    {
+      "file": "paddle_01.wav",
+      "material": "paddle",
+      "source": "freesound_michorvath_269718",
+      "source_start_seconds": 0.085979,
+      "duration_seconds": 0.135,
+      "peak_dbfs": -2.158,
+      "source_wav_sha256": "09d60967fe020752e12f49576cd42feedb820d7a7c5284e13bcd58e6b6691241",
+      "recorded_take": "paddle_contact_01",
+      "variant": 1,
+      "processing": {
+        "body_shelf_db": 0.0,
+        "extra_tail_damping_per_second": 0.0
+      }
+    },
+    {
+      "file": "paddle_02.wav",
+      "material": "paddle",
+      "source": "freesound_michorvath_269718",
+      "source_start_seconds": 0.085979,
+      "duration_seconds": 0.135,
+      "peak_dbfs": -2.158,
+      "source_wav_sha256": "09d60967fe020752e12f49576cd42feedb820d7a7c5284e13bcd58e6b6691241",
+      "recorded_take": "paddle_contact_01",
+      "variant": 2,
+      "processing": {
+        "body_shelf_db": 0.6,
+        "extra_tail_damping_per_second": 3.0
+      }
+    },
+    {
+      "file": "paddle_03.wav",
+      "material": "paddle",
+      "source": "freesound_michorvath_269718",
+      "source_start_seconds": 0.085979,
+      "duration_seconds": 0.135,
+      "peak_dbfs": -2.158,
+      "source_wav_sha256": "09d60967fe020752e12f49576cd42feedb820d7a7c5284e13bcd58e6b6691241",
+      "recorded_take": "paddle_contact_01",
+      "variant": 3,
+      "processing": {
+        "body_shelf_db": -0.6,
+        "extra_tail_damping_per_second": 6.0
+      }
+    },
+    {
+      "file": "paddle_04.wav",
+      "material": "paddle",
+      "source": "freesound_michorvath_269718",
+      "source_start_seconds": 0.085979,
+      "duration_seconds": 0.135,
+      "peak_dbfs": -2.158,
+      "source_wav_sha256": "09d60967fe020752e12f49576cd42feedb820d7a7c5284e13bcd58e6b6691241",
+      "recorded_take": "paddle_contact_01",
+      "variant": 4,
+      "processing": {
+        "body_shelf_db": 0.3,
+        "extra_tail_damping_per_second": 9.0
+      }
+    }
+  ]
+}

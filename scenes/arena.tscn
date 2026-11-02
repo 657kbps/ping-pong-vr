@@ -1,0 +1,171 @@
+[gd_scene format=3 uid="uid://cio08s1ktqktn"]
+
+[ext_resource type="Script" uid="uid://ct0gnnpyi7yj3" path="res://scripts/hall_model.gd" id="1_7ft05"]
+[ext_resource type="PackedScene" uid="uid://dhhwnlvl2iq16" path="res://assets/models/ping_pong_hall_environment_lightmap_ready.glb" id="2_4ag8t"]
+[ext_resource type="Script" uid="uid://dwcpiymrie4c6" path="res://scripts/table_model.gd" id="3_dpxgc"]
+[ext_resource type="PackedScene" uid="uid://b1pvdhbblneoy" path="res://assets/models/ping_pong_table.glb" id="4_oexds"]
+[ext_resource type="Script" uid="uid://tx3qgv2jf6n3" path="res://scripts/soft_net.gd" id="5_naajo"]
+
+[sub_resource type="Environment" id="Environment_6ivru"]
+background_mode = 1
+background_color = Color(1, 0.96414083, 0.93293536, 1)
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_8vbsj"]
+friction = 0.4
+bounce = 0.55
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_xsx6r"]
+size = Vector3(12, 0.08, 10)
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_ixwup"]
+friction = 0.25
+bounce = 0.915
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_a43o1"]
+size = Vector3(2.74, 0.05, 1.525)
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_ow1aj"]
+friction = 0.65
+bounce = 0.2
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_6joey"]
+height = 0.195
+radius = 0.016
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_7wjmx"]
+friction = 0.65
+bounce = 0.2
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_lw7ys"]
+height = 0.195
+radius = 0.016
+
+[sub_resource type="BoxMesh" id="BoxMesh_htucp"]
+lightmap_size_hint = Vector2i(25, 20)
+add_uv2 = true
+size = Vector3(2.74, 0.05, 1.525)
+
+[sub_resource type="BoxMesh" id="BoxMesh_4cf4i"]
+lightmap_size_hint = Vector2i(5, 13)
+add_uv2 = true
+size = Vector3(0.06, 0.7, 0.06)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ti64i"]
+lightmap_size_hint = Vector2i(5, 13)
+add_uv2 = true
+size = Vector3(0.06, 0.7, 0.06)
+
+[sub_resource type="BoxMesh" id="BoxMesh_qclql"]
+lightmap_size_hint = Vector2i(5, 13)
+add_uv2 = true
+size = Vector3(0.06, 0.7, 0.06)
+
+[sub_resource type="BoxMesh" id="BoxMesh_sya1t"]
+lightmap_size_hint = Vector2i(5, 13)
+add_uv2 = true
+size = Vector3(0.06, 0.7, 0.06)
+
+[node name="Arena" type="Node3D" unique_id=72773341]
+
+[node name="Environment" type="Node3D" parent="." unique_id=1827036816]
+
+[node name="RoomEnvironment" type="WorldEnvironment" parent="Environment" unique_id=1340443646]
+environment = SubResource("Environment_6ivru")
+
+[node name="Room" type="Node3D" parent="." unique_id=1656119717]
+
+[node name="HallModel" type="Node3D" parent="Room" unique_id=898414630]
+script = ExtResource("1_7ft05")
+
+[node name="HallVisual" parent="Room/HallModel" unique_id=777970056 instance=ExtResource("2_4ag8t")]
+
+[node name="FloorCollision" type="StaticBody3D" parent="Room" unique_id=1628806654 groups=["floor"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.04, 0)
+collision_layer = 32
+collision_mask = 0
+physics_material_override = SubResource("PhysicsMaterial_8vbsj")
+
+[node name="@CollisionShape3D@2" type="CollisionShape3D" parent="Room/FloorCollision" unique_id=186363494]
+shape = SubResource("BoxShape3D_xsx6r")
+
+[node name="Table" type="Node3D" parent="." unique_id=2096532947]
+
+[node name="TableModel" type="Node3D" parent="Table" unique_id=1494268412]
+script = ExtResource("3_dpxgc")
+
+[node name="TableVisual" parent="Table/TableModel" unique_id=1310476241 instance=ExtResource("4_oexds")]
+
+[node name="TableCollision" type="StaticBody3D" parent="Table" unique_id=51663081 groups=["table"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.735, 0)
+collision_layer = 8
+collision_mask = 0
+physics_material_override = SubResource("PhysicsMaterial_ixwup")
+
+[node name="@CollisionShape3D@3" type="CollisionShape3D" parent="Table/TableCollision" unique_id=212434993]
+shape = SubResource("BoxShape3D_a43o1")
+
+[node name="NetPostCollision" type="StaticBody3D" parent="Table" unique_id=500787049 groups=["net"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.844, -0.9)
+collision_layer = 16
+collision_mask = 0
+physics_material_override = SubResource("PhysicsMaterial_ow1aj")
+
+[node name="@CollisionShape3D@4" type="CollisionShape3D" parent="Table/NetPostCollision" unique_id=1269907431]
+shape = SubResource("CylinderShape3D_6joey")
+
+[node name="@StaticBody3D@6" type="StaticBody3D" parent="Table" unique_id=1615942414 groups=["net"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.844, 0.9)
+collision_layer = 16
+collision_mask = 0
+physics_material_override = SubResource("PhysicsMaterial_7wjmx")
+
+[node name="@CollisionShape3D@5" type="CollisionShape3D" parent="Table/@StaticBody3D@6" unique_id=1676874839]
+shape = SubResource("CylinderShape3D_lw7ys")
+
+[node name="SoftNet" type="Node3D" parent="Table" unique_id=846377453]
+script = ExtResource("5_naajo")
+
+[node name="TableShadowCasters" type="Node3D" parent="Table" unique_id=228001068]
+
+[node name="Top" type="MeshInstance3D" parent="Table/TableShadowCasters" unique_id=1536924468]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.735, 0)
+cast_shadow = 3
+mesh = SubResource("BoxMesh_htucp")
+
+[node name="Leg_-1_0_-0_6" type="MeshInstance3D" parent="Table/TableShadowCasters" unique_id=740443150]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0.35, -0.6)
+cast_shadow = 3
+mesh = SubResource("BoxMesh_4cf4i")
+
+[node name="Leg_-1_0_0_6" type="MeshInstance3D" parent="Table/TableShadowCasters" unique_id=1445428079]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0.35, 0.6)
+cast_shadow = 3
+mesh = SubResource("BoxMesh_ti64i")
+
+[node name="Leg_1_0_-0_6" type="MeshInstance3D" parent="Table/TableShadowCasters" unique_id=547839523]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0.35, -0.6)
+cast_shadow = 3
+mesh = SubResource("BoxMesh_qclql")
+
+[node name="Leg_1_0_0_6" type="MeshInstance3D" parent="Table/TableShadowCasters" unique_id=947289828]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0.35, 0.6)
+cast_shadow = 3
+mesh = SubResource("BoxMesh_sya1t")
+
+[node name="Lighting" type="Node3D" parent="." unique_id=618677138]
+
+[node name="WindowDaylight" type="AreaLight3D" parent="Lighting" unique_id=1727157601]
+transform = Transform3D(-1, 0, 0, 0, 0.984863, 0.173336, 0, 0.173336, -0.984863, 0, 2, -6.25)
+light_color = Color(0.94, 0.97, 1, 1)
+light_energy = 4.0
+light_specular = 0.15
+area_range = 18.0
+area_size = Vector2(6, 2)
+
+[node name="LinearFixture" type="AreaLight3D" parent="Lighting" unique_id=1633014036]
+transform = Transform3D(1, 0, 0, 0, 0.270866, -0.962617, 0, 0.962617, 0.270866, 0, 2.8877, 4.9)
+light_color = Color(1, 0.94, 0.85, 1)
+light_energy = 1.2
+light_specular = 0.1
+area_range = 8.0
+area_size = Vector2(3.5, 0.5)

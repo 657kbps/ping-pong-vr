@@ -1,0 +1,14 @@
+[gd_scene format=3 uid="uid://d3kc3n3uyxbyw"]
+
+[ext_resource type="Script" uid="uid://nabeepg86fyh" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="PackedScene" uid="uid://cio08s1ktqktn" path="res://scenes/arena.tscn" id="2_arena"]
+
+[node name="PingPongVR" type="Node3D" unique_id=225286694]
+script = ExtResource("1_main")
+
+[node name="Arena" parent="." unique_id=971823105 instance=ExtResource("2_arena")]
+
+[node name="EditorPreviewCamera" type="Camera3D" parent="." unique_id=226240607]
+transform = Transform3D(-0.70710677, 0.16888012, -0.68664366, 0, 0.97106075, 0.23883256, 0.70710677, 0.16888012, -0.68664366, -4.6, 2.6, -4.6)
+fov = 70.0
+far = 60.0

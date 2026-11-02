@@ -1,0 +1,109 @@
+{
+	"after": {
+		"Camera_Door_Detail": {
+			"draws": 12,
+			"primitives": 33146
+		},
+		"Camera_Door_Overview": {
+			"draws": 25,
+			"primitives": 48362
+		},
+		"Camera_Interior": {
+			"draws": 20,
+			"primitives": 29062
+		},
+		"door_inside": {
+			"draws": 10,
+			"primitives": 39642
+		},
+		"door_outside": {
+			"draws": 20,
+			"primitives": 58334
+		},
+		"fixture": {
+			"draws": 10,
+			"primitives": 3798
+		},
+		"player": {
+			"draws": 19,
+			"primitives": 29050
+		},
+		"table_grazing": {
+			"draws": 19,
+			"primitives": 29050
+		},
+		"under_far": {
+			"draws": 22,
+			"primitives": 51330
+		},
+		"under_near": {
+			"draws": 20,
+			"primitives": 29062
+		},
+		"window": {
+			"draws": 9,
+			"primitives": 3690
+		}
+	},
+	"batches": {
+		"door": {
+			"batches": 2,
+			"skipped_meshes": 2,
+			"source_meshes": 150,
+			"source_surfaces": 172
+		},
+		"table": {
+			"batches": 4,
+			"skipped_meshes": 6,
+			"source_meshes": 63,
+			"source_surfaces": 63
+		}
+	},
+	"before": {
+		"Camera_Door_Detail": {
+			"draws": 91,
+			"primitives": 18414
+		},
+		"Camera_Door_Overview": {
+			"draws": 254,
+			"primitives": 48170
+		},
+		"Camera_Interior": {
+			"draws": 79,
+			"primitives": 29062
+		},
+		"door_inside": {
+			"draws": 34,
+			"primitives": 9294
+		},
+		"door_outside": {
+			"draws": 76,
+			"primitives": 23882
+		},
+		"fixture": {
+			"draws": 10,
+			"primitives": 3798
+		},
+		"player": {
+			"draws": 73,
+			"primitives": 26766
+		},
+		"table_grazing": {
+			"draws": 69,
+			"primitives": 25438
+		},
+		"under_far": {
+			"draws": 251,
+			"primitives": 48654
+		},
+		"under_near": {
+			"draws": 79,
+			"primitives": 29062
+		},
+		"window": {
+			"draws": 9,
+			"primitives": 3690
+		}
+	},
+	"renderer": "gl_compatibility"
+}

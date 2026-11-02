@@ -1,0 +1,123 @@
+param(
+    [string]$OutputName = "PingPongVR-1.0.0-pico-release.apk",
+    [switch]$KeepOptionalLinearAtlases,
+    [string]$Godot = (Join-Path $PSScriptRoot "..\.tools\godot\Godot_v4.7.2-stable_win64_console.exe"),
+    [string]$JavaHome = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { "C:\Program Files\Android\Android Studio\jbr" }),
+    [string]$AndroidSdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA "Android\Sdk" }),
+    [string]$BuildToolsVersion = "36.0.0"
+)
+
+$ErrorActionPreference = "Stop"
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+Set-Location $root
+
+if ($OutputName -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]*\.apk$') {
+    throw "OutputName must be a plain APK filename, without directories."
+}
+$godot = (Get-Command $Godot -ErrorAction Stop).Source
+$apktool = Join-Path $root ".tools\apktool.jar"
+$picoLoader = Join-Path $root ".tools\pico-openxr\libopenxr_loader.so"
+$keystorePropsPath = Join-Path $root "build\keystore\keystore.properties"
+$localAppData = Join-Path $root ".tools\godot_appdata"
+$buildTools = Join-Path $AndroidSdk "build-tools\$BuildToolsVersion"
+
+foreach ($path in @($godot, $apktool, $picoLoader, $keystorePropsPath,
+        (Join-Path $root ".tools\export_templates\android_release.apk"),
+        (Join-Path $JavaHome "bin\java.exe"),
+        (Join-Path $AndroidSdk "platform-tools\adb.exe"),
+        (Join-Path $buildTools "zipalign.exe"),
+        (Join-Path $buildTools "apksigner.bat"),
+        (Join-Path $localAppData "Godot\editor_settings-4.7.tres"))) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Missing required file: $path. See docs/apk-build.md for toolchain setup."
+    }
+}
+
+$props = @{}
+Get-Content $keystorePropsPath | ForEach-Object {
+    $i = $_.IndexOf("=")
+    if ($i -gt 0) { $props[$_.Substring(0, $i)] = $_.Substring($i + 1) }
+}
+
+$buildDir = Join-Path $root "build"
+$distDir = Join-Path $root "dist"
+$baseApk = Join-Path $buildDir "PingPongVR-base-release.apk"
+$apktoolDir = Join-Path $buildDir "apktool-pico"
+$unsignedApk = Join-Path $buildDir "PingPongVR-pico-unsigned.apk"
+$alignedApk = Join-Path $buildDir "PingPongVR-pico-aligned.apk"
+$finalApk = Join-Path $distDir $OutputName
+New-Item -ItemType Directory -Force $buildDir, $distDir | Out-Null
+
+# 1. Godot release export (XR mode is encoded in the export preset).
+$env:APPDATA = $localAppData
+$exportTemp = Join-Path $root ".tools\export-temp"
+New-Item -ItemType Directory -Force $exportTemp | Out-Null
+$env:TEMP = $exportTemp
+$env:TMP = $exportTemp
+$env:JAVA_HOME = $javaHome
+$env:PATH = "$javaHome\bin;$env:PATH"
+$env:GODOT_ANDROID_KEYSTORE_RELEASE_PATH = $props["storeFile"]
+$env:GODOT_ANDROID_KEYSTORE_RELEASE_USER = $props["keyAlias"]
+$env:GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD = $props["storePassword"]
+& $godot --headless --xr-mode off --path $root --export-release "Android" $baseApk
+if ($LASTEXITCODE -ne 0) { throw "Godot export failed with exit code $LASTEXITCODE" }
+
+# 2. Decode and patch the Android manifest for PICO, then add PICO's OpenXR loader.
+if (Test-Path $apktoolDir) { Remove-Item $apktoolDir -Recurse -Force }
+$apktoolHome = Join-Path $buildDir "apktool-home"
+New-Item -ItemType Directory -Force (Join-Path $apktoolHome "AppData\Local\apktool\framework") | Out-Null
+$env:JAVA_TOOL_OPTIONS = "-Duser.home=$apktoolHome"
+& "$javaHome\bin\java.exe" -jar $apktool d -f -s -o $apktoolDir $baseApk
+if ($LASTEXITCODE -ne 0) { throw "apktool decode failed" }
+
+$manifestPath = Join-Path $apktoolDir "AndroidManifest.xml"
+$manifest = Get-Content $manifestPath -Raw
+$manifest = $manifest -replace 'android:version="\\1"', 'android:version="1"'
+$manifest = $manifest -replace 'android:version="\\0x401000"', 'android:version="4198400"'
+if ($manifest -notmatch 'pvr\.app\.type') {
+    $picoMetadata = @"
+        <meta-data android:name="pvr.app.type" android:value="vr"/>
+        <meta-data android:name="pvr.sdk.version" android:value="Godot OpenXR 4.7.2"/>
+        <meta-data android:name="pxr.sdk.version_code" android:value="5110"/>
+"@
+    $manifest = $manifest -replace '(\r?\n)(\s*)</application>', "`$1$picoMetadata`$2</application>"
+    Set-Content -Path $manifestPath -Value $manifest -Encoding UTF8 -NoNewline
+}
+
+$libDir = Join-Path $apktoolDir "lib\arm64-v8a"
+New-Item -ItemType Directory -Force $libDir | Out-Null
+Copy-Item $picoLoader (Join-Path $libDir "libopenxr_loader.so") -Force
+
+# The default render path samples the display-referred *_agx.png atlases. The
+# full linear EXR atlases are retained in the project for --linear-atlas
+# validation but only bloat the shipping APK, so leave them out of the package.
+if (-not $KeepOptionalLinearAtlases) {
+    $importedDir = Join-Path $apktoolDir "assets\.godot\imported"
+    if (Test-Path $importedDir) {
+        $optionalAtlases = @(Get-ChildItem -Path $importedDir -Filter "cycles_*.exr-*.ctex" -File -ErrorAction SilentlyContinue)
+        if ($optionalAtlases.Count -gt 0) {
+            $removedMb = (($optionalAtlases | Measure-Object -Property Length -Sum).Sum / 1MB)
+            $optionalAtlases | Remove-Item -Force
+            Write-Output ("Stripped optional linear lightmap atlases: {0:N1} MB" -f $removedMb)
+        }
+    }
+}
+
+& "$javaHome\bin\java.exe" -jar $apktool b -f -o $unsignedApk $apktoolDir
+if ($LASTEXITCODE -ne 0) { throw "apktool build failed" }
+
+# 3. Align and sign with the project's local release key.
+& (Join-Path $buildTools "zipalign.exe") -p -f 4 $unsignedApk $alignedApk
+if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
+& (Join-Path $buildTools "apksigner.bat") sign --verbose --ks $props["storeFile"] --ks-pass "pass:$($props['storePassword'])" --ks-key-alias $props["keyAlias"] --out $finalApk $alignedApk
+if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }
+
+& (Join-Path $buildTools "apksigner.bat") verify --verbose $finalApk
+if ($LASTEXITCODE -ne 0) { throw "APK signature verification failed" }
+
+$hash = (Get-FileHash -Algorithm SHA256 $finalApk).Hash
+"$($hash.ToLower())  $([System.IO.Path]::GetFileName($finalApk))" | Set-Content -Path "$finalApk.sha256" -Encoding ascii
+
+Write-Output "Built: $finalApk"
+Write-Output "SHA256: $hash"
+Get-Item $finalApk | Select-Object FullName, Length, LastWriteTime

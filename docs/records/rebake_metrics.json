@@ -1,0 +1,20 @@
+[
+  {
+    "view": "Camera_Interior",
+    "blender_vs_godot_after_mean_abs_error": 23.002,
+    "blender_vs_godot_before_mean_abs_error": 12.086,
+    "changed_pixels_mean_abs_rgb_old_to_new": 21.541
+  },
+  {
+    "view": "Camera_Door_Overview",
+    "blender_vs_godot_after_mean_abs_error": 4.844,
+    "blender_vs_godot_before_mean_abs_error": 9.382,
+    "changed_pixels_mean_abs_rgb_old_to_new": 8.358
+  },
+  {
+    "view": "Camera_Door_Detail",
+    "blender_vs_godot_after_mean_abs_error": 21.196,
+    "blender_vs_godot_before_mean_abs_error": 18.16,
+    "changed_pixels_mean_abs_rgb_old_to_new": 7.089
+  }
+]

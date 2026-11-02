@@ -1,0 +1,76 @@
+{
+  "renderer": "Compatibility desktop OpenGL",
+  "resolution": [
+    1200,
+    800
+  ],
+  "msaa": 2,
+  "views": [
+    {
+      "view": "Camera_Door_Detail",
+      "mean_channel_error_255": 0.0006,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0009
+    },
+    {
+      "view": "Camera_Door_Overview",
+      "mean_channel_error_255": 0.0003,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0002
+    },
+    {
+      "view": "Camera_Interior",
+      "mean_channel_error_255": 0.0001,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0
+    },
+    {
+      "view": "door_inside",
+      "mean_channel_error_255": 0.0003,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0
+    },
+    {
+      "view": "door_outside",
+      "mean_channel_error_255": 0.0016,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0001
+    },
+    {
+      "view": "fixture",
+      "mean_channel_error_255": 0.0,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0
+    },
+    {
+      "view": "player",
+      "mean_channel_error_255": 0.0004,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0005
+    },
+    {
+      "view": "table_grazing",
+      "mean_channel_error_255": 0.0001,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0
+    },
+    {
+      "view": "under_far",
+      "mean_channel_error_255": 0.0001,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0001
+    },
+    {
+      "view": "under_near",
+      "mean_channel_error_255": 0.0001,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0001
+    },
+    {
+      "view": "window",
+      "mean_channel_error_255": 0.0,
+      "p95_channel_error_255": 0.0,
+      "pixels_error_over_8_percent": 0.0
+    }
+  ]
+}

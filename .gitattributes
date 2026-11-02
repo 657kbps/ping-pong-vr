@@ -1,0 +1,14 @@
+# Normalize text files to LF in the repository.
+* text=auto eol=lf
+
+# Keep authored and baked assets as binary data.
+*.glb binary
+*.res binary
+*.exr binary
+*.png binary
+*.jpg binary
+*.wav binary
+*.mp3 binary
+*.otf binary
+*.ttf binary
+*.blend binary

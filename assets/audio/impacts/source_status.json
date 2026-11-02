@@ -1,0 +1,52 @@
+{
+  "local_mp3": {
+    "status": "integrated",
+    "original_path": "C:\\Users\\lwq\\Downloads\\freesound_community-ping-pong-ball-100140.mp3",
+    "used_for": [
+      "table"
+    ],
+    "clip_count": 4
+  },
+  "youtube_VPqat30N0FY": {
+    "status": "awaiting_source_file",
+    "url": "https://www.youtube.com/watch?v=VPqat30N0FY",
+    "title": "PING PONG - Sound Effect HQ",
+    "author": "Sound Effect HQ",
+    "used_for": [],
+    "successful_audio_download": false,
+    "last_checked_local_date": "2026-11-02",
+    "extractor_version": "2026.10.26",
+    "tested_clients": [
+      "default",
+      "Node-enabled default",
+      "android_vr",
+      "web_embedded"
+    ],
+    "consistent_failure": "Sign in to confirm you're not a bot",
+    "local_download_search": "Downloads contained the supplied MP3 but no matching video ID, ping-pong video filename, or MP4 file",
+    "next_action": "Provide a local audio/video copy; decode to 48 kHz mono signed-16 WAV, inspect four separate transients, then run tools/build_impact_samples.py with --youtube and --youtube-peaks. Do not report video integration until manifest.json records youtube_VPqat30N0FY clips.",
+    "audio_available": false,
+    "clip_count": 0
+  },
+  "generated_material_sources": {
+    "table": "local_mp3",
+    "paddle": "freesound_michorvath_269718"
+  },
+  "freesound_michorvath_269718": {
+    "status": "integrated",
+    "used_for": [
+      "paddle"
+    ],
+    "title": "Ping pong ball hit",
+    "author": "michorvath",
+    "source_page": "https://freesound.org/people/michorvath/sounds/269718/",
+    "source_description": "A ping pong ball getting hit by a paddle.",
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "download_url": "https://cdn.freesound.org/previews/269/269718_3094998-hq.mp3",
+    "download_format": "HQ MP3 preview, 44100 Hz stereo; not the original WAV",
+    "recorded_take_count": 1,
+    "clip_count": 4,
+    "variants_note": "Four subtle EQ/tail variants of one recorded paddle contact, not four independent takes"
+  }
+}

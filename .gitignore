@@ -1,0 +1,42 @@
+# Godot generated data (keep .import settings and .uid files tracked)
+.godot/
+/android/
+/export_credentials.cfg
+
+# Local tools, SDKs, work copies and caches
+/.tools/
+/.uv-cache/
+/.localapp/
+/.godot_appdata/
+/.godot_localappdata/
+__pycache__/
+*.py[cod]
+
+# Build products and local signing configuration
+/build/
+/dist/
+*.apk
+*.aab
+*.idsig
+*.keystore
+*.jks
+*.p12
+keystore.properties
+KEYSTORE_INFO.txt
+
+# Generated QA artifacts
+/tests/results/*
+!/tests/results/.gdignore
+*.log
+*.avi
+/optix7cache.db
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.tmp
+*.bak
+*.blend[0-9]*

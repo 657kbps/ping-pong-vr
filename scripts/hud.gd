@@ -1,0 +1,276 @@
+class_name GameHUD
+extends Node3D
+
+# Local +Z is the readable face of every panel; the player is on world -X.
+const PLAYER_FACING_BASIS := Basis(Vector3.BACK, Vector3.UP, Vector3.LEFT)
+const BOARD_POSITION := Vector3(5.94, 2.28, 0.35)
+const NOTICE_POSITION := Vector3(0.0, 1.20, 0.0)
+const INK := Color(0.96, 0.93, 0.84)
+const DEEP_GREEN := Color(0.075, 0.19, 0.14)
+const NOTICE_COLOR := Color(1.0, 0.94, 0.79)
+const UI_FONT = preload("res://assets/fonts/NotoSansCJKsc-Regular.otf")
+
+var _score_label: Label3D
+var _match_label: Label3D
+var _format_label: Label3D
+var _status_label: Label3D
+var _sub_label: Label3D
+var _world_board: Node3D
+var _notice_root: Node3D
+var _font: Font
+var _notice_timer := 0.0
+var _notice_persistent := false
+var _showing_reason := false
+var _last_status_text := ""
+var _last_sub_text := ""
+var _last_status_color := NOTICE_COLOR
+var _player_score := 0
+var _ai_score := 0
+var _player_games := 0
+var _ai_games := 0
+var _games_to_win := 1
+var _score_visible := true
+var _lab_mode := false
+var _header := ""
+var _pulse_tween: Tween
+
+
+func _ready() -> void:
+	_build_world_board()
+	_build_notice()
+	_refresh_scores()
+	set_score_visible(_score_visible)
+
+
+# Keep these four arguments for match, lab and existing test callers.
+func set_score(player_score: int, ai_score: int, _server: int, _difficulty_name: String) -> void:
+	_player_score = player_score
+	_ai_score = ai_score
+	if not _lab_mode:
+		_header = ""
+	_refresh_scores()
+
+
+func set_match_score(player_games: int, ai_games: int, games_to_win: int) -> void:
+	_player_games = maxi(0, player_games)
+	_ai_games = maxi(0, ai_games)
+	_games_to_win = games_to_win if games_to_win in [1, 3, 4] else 1
+	_refresh_scores()
+
+
+func set_score_visible(value: bool) -> void:
+	_score_visible = value
+	if is_instance_valid(_score_label):
+		_score_label.visible = value
+		_match_label.visible = value
+		_format_label.visible = value
+
+
+func set_header(text_value: String) -> void:
+	_header = _localize_legacy(text_value)
+	_refresh_scores()
+
+
+func set_lab_mode() -> void:
+	_lab_mode = true
+	_refresh_scores()
+
+
+func set_status(main_text: String, sub_text: String, color: Color = NOTICE_COLOR) -> void:
+	# Preserve raw values: the lab, logger and pause snapshots read them back.
+	_last_status_text = main_text
+	_last_sub_text = sub_text
+	_last_status_color = color
+	if main_text.to_upper() == "PAUSED" or main_text == "暂停":
+		show_reason("暂停", 0.0, color)
+	elif _lab_mode and not _notice_persistent and not _showing_reason and is_instance_valid(_status_label):
+		# Lab statistics are useful, but belong above the net, never on the wall.
+		_status_label.text = _localize_legacy(main_text)
+		_status_label.modulate = color
+		_sub_label.text = _localize_legacy(sub_text)
+		_notice_root.visible = true
+		_notice_timer = 0.35
+	# Ordinary rally/serve statuses are deliberately only remembered. The
+	# match controller explicitly calls show_reason for important events.
+
+
+func show_toast(text: String, duration: float = 1.6) -> void:
+	show_reason(_localize_legacy(text), duration)
+
+
+func show_reason(text: String, duration: float = 1.8, color: Color = NOTICE_COLOR) -> void:
+	if not is_instance_valid(_notice_root):
+		return
+	if text.strip_edges().is_empty():
+		clear_notice()
+		return
+	# A transient toast must not erase a pause notice before resume clears it.
+	if _notice_persistent and duration > 0.0:
+		return
+	_showing_reason = true
+	_notice_root.position = Vector3(0.0, 2.20, 0.0) if text == "暂停" else NOTICE_POSITION
+	_status_label.text = _localize_legacy(text)
+	_status_label.modulate = color
+	_sub_label.text = ""
+	_notice_root.visible = true
+	_notice_persistent = duration <= 0.0
+	_notice_timer = maxf(0.0, duration)
+
+
+func clear_notice() -> void:
+	_notice_persistent = false
+	_showing_reason = false
+	_notice_timer = 0.0
+	if is_instance_valid(_notice_root):
+		_notice_root.visible = false
+		_status_label.text = ""
+		_sub_label.text = ""
+
+
+func pulse_score() -> void:
+	if not is_instance_valid(_score_label):
+		return
+	if _pulse_tween != null and _pulse_tween.is_valid():
+		_pulse_tween.kill()
+	_score_label.scale = Vector3.ONE * 1.08
+	_pulse_tween = create_tween()
+	_pulse_tween.set_trans(Tween.TRANS_SINE)
+	_pulse_tween.set_ease(Tween.EASE_OUT)
+	_pulse_tween.tween_property(_score_label, "scale", Vector3.ONE, 0.22)
+
+
+func get_status_text() -> String:
+	return _last_status_text
+
+
+func get_sub_text() -> String:
+	return _last_sub_text
+
+
+func get_status_color() -> Color:
+	return _last_status_color
+
+
+func _process(delta: float) -> void:
+	if _notice_persistent or _notice_timer <= 0.0:
+		return
+	_notice_timer = maxf(0.0, _notice_timer - delta)
+	if _notice_timer <= 0.0:
+		clear_notice()
+
+
+func _refresh_scores() -> void:
+	if not is_instance_valid(_score_label):
+		return
+	_score_label.text = _header if not _header.is_empty() else "玩家   %d : %d   对手" % [_player_score, _ai_score]
+	_match_label.text = "局数   %d : %d" % [_player_games, _ai_games]
+	_format_label.text = ""
+	if _lab_mode:
+		_match_label.text = "物理实验"
+		_format_label.text = ""
+
+
+func _build_world_board() -> void:
+	_font = UI_FONT
+	_world_board = Node3D.new()
+	_world_board.name = "Scoreboard"
+	# The authored double door is on +Z near x=-4.3. The +X wall is clear.
+	_world_board.transform = Transform3D(PLAYER_FACING_BASIS, BOARD_POSITION)
+	add_child(_world_board)
+	_add_panel(_world_board, "WarmFrame", Vector3(3.02, 1.22, 0.035),
+			Vector3.ZERO, Color(0.76, 0.69, 0.54))
+	_add_panel(_world_board, "GreenFace", Vector3(2.92, 1.12, 0.012),
+			Vector3(0.0, 0.0, 0.024), DEEP_GREEN)
+	_score_label = _make_world_label("", 78, 0.0036, INK)
+	_score_label.name = "PointScore"
+	_score_label.position = Vector3(0.0, 0.20, 0.035)
+	_world_board.add_child(_score_label)
+	_match_label = _make_world_label("", 44, 0.0035, INK)
+	_match_label.name = "MatchScore"
+	_match_label.position = Vector3(0.0, -0.14, 0.035)
+	_world_board.add_child(_match_label)
+	_format_label = _make_world_label("", 34, 0.0033, Color(0.79, 0.83, 0.70))
+	_format_label.name = "MatchFormat"
+	_format_label.position = Vector3(0.0, -0.39, 0.035)
+	_world_board.add_child(_format_label)
+
+
+func _build_notice() -> void:
+	_notice_root = Node3D.new()
+	_notice_root.name = "NetNotice"
+	_notice_root.transform = Transform3D(PLAYER_FACING_BASIS, NOTICE_POSITION)
+	add_child(_notice_root)
+	_status_label = _make_world_label("", 38, 0.0025, NOTICE_COLOR)
+	_status_label.outline_size = 4
+	_status_label.outline_modulate = Color(0.04, 0.06, 0.04, 0.85)
+	_status_label.name = "Reason"
+	_status_label.width = 720.0
+	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_notice_root.add_child(_status_label)
+	_sub_label = _make_world_label("", 23, 0.0020, INK)
+	_sub_label.name = "LabDetail"
+	_sub_label.position = Vector3(0.0, -0.105, 0.002)
+	_notice_root.add_child(_sub_label)
+	_notice_root.visible = false
+
+
+func _add_panel(parent: Node3D, node_name: String, size: Vector3, at: Vector3, color: Color) -> void:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.94
+	var box := BoxMesh.new()
+	box.size = size
+	var panel := MeshInstance3D.new()
+	panel.name = node_name
+	panel.mesh = box
+	panel.material_override = material
+	panel.position = at
+	panel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(panel)
+
+
+func _make_world_label(text_value: String, size: int, pixel: float, color: Color) -> Label3D:
+	var label := Label3D.new()
+	label.text = text_value
+	label.font = _font
+	label.font_size = size
+	label.pixel_size = pixel
+	label.modulate = color
+	label.outline_size = 0
+	label.no_depth_test = false
+	label.alpha_cut = Label3D.ALPHA_CUT_DISABLED
+	label.render_priority = 2
+	label.double_sided = true
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	return label
+
+
+func _localize_legacy(text: String) -> String:
+	# Compatibility for unchanged lab and older callers. New match reasons
+	# are supplied in Chinese by the match controller.
+	var translations := {
+		"PAUSED": "暂停", "REMATCH": "重新开始", "TEST RANGE": "训练场",
+		"PHYSICS LAB": "物理实验", "VIEW RECENTERED": "视角已居中",
+		"HOLD FREE-HAND TRIGGER TO GET A BALL": "按住空闲手扳机取球",
+		"DIFFICULTY IS DISABLED IN THE TEST RANGE": "训练场不使用难度设置",
+		"TEST RANGE - GRIP / B-Y RESET": "训练场：握键或 B/Y 重置",
+		"SOLVER FALLBACK - CHECK TUNING": "轨迹求解回退，请检查参数",
+		"DROP 30 CM": "落球 30 厘米", "DROP 100 CM": "落球 100 厘米",
+		"TOPSPIN LOOP": "上旋球", "BACKSPIN FLOAT": "下旋球",
+		"SIDESPIN CURVE": "侧旋球", "RALLY FEED": "连续喂球", "SERVE PRACTICE": "发球练习",
+		"PADDLE HAND: RIGHT": "常用手：右手", "PADDLE HAND: LEFT": "常用手：左手",
+	}
+	if translations.has(text):
+		return translations[text]
+	var result := text
+	for source in ["DROP 100 CM", "DROP 30 CM", "TOPSPIN LOOP", "BACKSPIN FLOAT", "SIDESPIN CURVE", "RALLY FEED", "SERVE PRACTICE"]:
+		result = result.replace(source, translations[source])
+	for pair in [["PADDLE CONTACT", "球拍触球"], ["BOUNCE", "回弹"], ["Impact", "碰撞速度"],
+			["Target", "目标"], ["Falling...", "下落中"], ["BALL", "球速"],
+			["Spin", "旋转"], ["Bounces", "弹跳次数"], ["A/X mode", "A/X 切换模式"],
+			["AI DIFFICULTY:", "对手级别："], ["RUBBER:", "胶皮："],
+			["BEGINNER", "简单"], ["EASY", "简单"], ["NORMAL", "普通"],
+			["PRO", "专业"], ["MASTER", "大师"]]:
+		result = result.replace(pair[0], pair[1])
+	return result

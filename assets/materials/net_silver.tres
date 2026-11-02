@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" load_steps=3 format=3]
+
+[ext_resource type="Shader" path="res://shaders/net_silver.gdshader" id="1_silver"]
+[ext_resource type="Cubemap" path="res://assets/reflections/hall_static.res" id="2_room"]
+
+[resource]
+resource_name = "Net_Silver_Metal"
+shader = ExtResource("1_silver")
+shader_parameter/hall_reflection = ExtResource("2_room")
+shader_parameter/silver_color = Color(0.92, 0.93, 0.95, 1)
+shader_parameter/metalness = 0.96
+shader_parameter/surface_roughness = 0.14
+shader_parameter/reflection_energy = 1.0
+shader_parameter/capture_position = Vector3(0, 0.85, 0)
+shader_parameter/room_min = Vector3(-6, 0, -5)
+shader_parameter/room_max = Vector3(6, 3.4, 5)
