@@ -1,6 +1,6 @@
 # Physics calibration and device telemetry
 
-The `physics-calibrate` binary (Rust package `pingpong-calibrate`) fits the same `pingpong_core` air, table and rubber contact functions used by native prediction. It runs offline without Godot, a headset, Python, network services or a stochastic optimizer. The runtime default is `physics_profiles/measured-v1.json`, built from the public measurements documented in [physics-measurements.md](physics-measurements.md). The older `physics_profiles/default-v1.json` is a versioned copy of the pre-measurement gameplay constants, retained for comparison and calibration. The checked-in example is **SYNTHETIC** model output. Successful recovery from it checks the fitting implementation; it does not establish agreement with a real ball or rubber.
+The `physics-calibrate` binary (Rust package `pingpong-calibrate`) fits the same `pingpong_core` air, table and rubber contact functions used by native prediction. It runs offline without Godot, a headset, Python, network services or a stochastic optimizer. The runtime default is `physics_profiles/measured-v2.json`, built from the public measurements documented in [physics-measurements.md](physics-measurements.md). The older `physics_profiles/default-v1.json` is a versioned copy of the pre-measurement gameplay constants, retained for comparison and calibration. The checked-in example is **SYNTHETIC** model output. Successful recovery from it checks the fitting implementation; it does not establish agreement with a real ball or rubber.
 
 ## Build and commands
 

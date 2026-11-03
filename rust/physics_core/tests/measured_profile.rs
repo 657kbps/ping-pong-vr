@@ -5,20 +5,22 @@ use pingpong_core::{
 use pingpong_core::DVec3;
 
 fn measured() -> PhysicsProfile {
-    PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v1.json"))
-        .expect("measured-v1.json must parse and validate")
+    PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v2.json"))
+        .expect("measured-v2.json must parse and validate")
 }
 
 #[test]
 fn measured_profile_uses_sony_aero_tables() {
     let profile = measured();
-    assert_eq!(profile.profile_id, "measured-v1");
+    assert_eq!(profile.profile_id, "measured-v2");
     let tables = profile.aero_tables.as_ref().expect("aero tables");
     assert_eq!(tables.drag_rows.len(), 4);
     assert_eq!(tables.magnus_rows.len(), 6);
 
     let (drag_zero, _) = aero_coefficients(DVec3::new(15.0, 0.0, 0.0), DVec3::ZERO, &profile);
     assert!((drag_zero - 0.47 * AIR_DRAG_PER_CD).abs() < 1.0e-12);
+    let (drag_low, _) = aero_coefficients(DVec3::new(6.0, 0.0, 0.0), DVec3::ZERO, &profile);
+    assert!((drag_low - 0.4572 * AIR_DRAG_PER_CD).abs() < 1.0e-12);
 
     let (drag_trough, _) = aero_coefficients(
         DVec3::new(15.0, 0.0, 0.0),
@@ -49,8 +51,8 @@ fn measured_profile_has_speed_dependent_table_contact() {
 fn measured_rubber_uses_linear_restitution_and_spin_damping() {
     let profile = measured();
     let balanced = profile.rubber_presets.get("balanced").expect("balanced");
-    assert!((balanced.restitution_at_rest - 0.860).abs() < 1.0e-12);
-    assert!((balanced.restitution_slope_per_m_s.unwrap() + 0.0195).abs() < 1.0e-12);
+    assert!((balanced.restitution_at_rest - 0.870).abs() < 1.0e-12);
+    assert!((balanced.restitution_slope_per_m_s.unwrap() + 0.0185).abs() < 1.0e-12);
 
     let low = RubberProfile {
         name: "TEST".into(),

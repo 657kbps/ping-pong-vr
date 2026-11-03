@@ -41,6 +41,12 @@ python tests/analyze_pico_collisions_test.py
 
 它验证重复阶段归属、预热窗口和零 FPS 停顿不会被错误丢弃。输出位于 `tests/results/performance-summary-regression/`。
 
+物理数据留出验证（AIMY 段需要本地 `h5py`/`numpy`）：
+
+```sh
+PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py
+```
+
 ## 可选开发探针
 
 - [cpu_performance_probe.gd](cpu_performance_probe.gd)、[net_convergence_probe.gd](net_convergence_probe.gd) 和 [net_sleep_probe.gd](net_sleep_probe.gd) 用于历史算法 A/B 对照，需要本地 `.tools/performance-backup/` 参考脚本，不属于常规回归入口。干净检出不包含该备份。

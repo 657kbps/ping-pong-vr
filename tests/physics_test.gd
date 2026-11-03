@@ -96,7 +96,8 @@ func _test_air_curves() -> void:
 	var drag_mid := GameConstants.drag_coefficient(15.0)
 	var drag_high := GameConstants.drag_coefficient(35.0)
 	_check("drag curve is positive across the shot range", drag_low > 0.10 and drag_high > 0.10)
-	_check("drag falls above the reference speed", drag_high <= drag_mid + 0.001 and drag_high < drag_low)
+	_check("AIMY low-speed drag correction stays in measured range", drag_low > 0.12 and drag_low < 0.16)
+	_check("high-speed drag stays on the Sony plateau", drag_high <= drag_mid + 0.001)
 	var magnus_linear := GameConstants.magnus_coefficient(6.0, Vector3(0.0, 0.0, 60.0))
 	var magnus_saturated := GameConstants.magnus_coefficient(6.0, Vector3(0.0, 0.0, 600.0))
 	_check("Magnus saturates at a high spin ratio", magnus_saturated < magnus_linear)
@@ -117,7 +118,8 @@ func _test_rubber_profiles() -> void:
 	var hard := GameConstants.rubber_preset("hard")
 	_check("soft rubber has lower restitution than hard",
 			float(soft["restitution_at_speed"]) < float(hard["restitution_at_speed"]))
-	_check("hard rubber has higher friction", float(hard["friction"]) > float(soft["friction"]))
+	_check("calibrated rubber friction stays at the fitted value",
+			is_equal_approx(float(soft["friction"]), 0.60) and is_equal_approx(float(hard["friction"]), 0.60))
 	_check("balanced lateral restitution sits in the reference range",
 			float(balanced["lateral_restitution"]) > 0.60 \
 			and float(balanced["lateral_restitution"]) < 0.75)
@@ -132,7 +134,7 @@ func _test_rubber_profiles() -> void:
 	_check("high-speed restitution never exceeds rest restitution",
 			float(invalid["restitution_at_speed"]) <= float(invalid["restitution_at_rest"]))
 	_check_range("balanced linear rubber COR at 10 m/s",
-			GameConstants.rubber_restitution(10.0, balanced), 0.664, 0.666)
+			GameConstants.rubber_restitution(10.0, balanced), 0.684, 0.686)
 	_check("measured rubber declares normal-spin damping",
 			is_equal_approx(float(balanced.get("spin_damping", 0.0)), 0.805))
 
