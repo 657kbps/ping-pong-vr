@@ -18,6 +18,11 @@ const CONTACT_OFFSET := GameConstants.BALL_RADIUS + GameConstants.PADDLE_HALF_TH
 # AI planning does not need the live 180 Hz contact cadence. A 60 Hz rollout
 # keeps the landing estimate accurate while cutting solver CPU cost by half.
 const SOLVER_SIM_DT := 1.0 / 60.0
+# Lobbed balls can be struck above the normal 1.95 m envelope. Only widen the
+# window while the ball is still descending, so the AI does not chase a ball
+# that is already rising away after a bounce.
+const HIGH_ARC_BALL_Y := 1.40
+const HIGH_ARC_CONTACT_MAX_Y := 2.10
 
 enum Phase { READY, TRACK, STRIKE, RECOVER }
 var difficulty := 2
@@ -224,12 +229,15 @@ func _update_plan() -> void:
 	var current := _target_center()
 	var move_speed := _move_speed()
 	var planned_contact_x := (_contact_center + _stroke_front * CONTACT_OFFSET).x
+	var contact_max_y := 1.95
+	if ball.global_position.y > HIGH_ARC_BALL_Y and ball.velocity.y < 0.0:
+		contact_max_y = HIGH_ARC_CONTACT_MAX_Y
 	for sample in samples:
 		var pos: Vector3 = sample["position"]
 		var t: float = sample["time"]
 		# Keep the whole blade above the table. Reach forward for short balls,
 		# and step outside the end line for deep ones.
-		if pos.x < 0.20 or pos.x > 2.35 or pos.y < 0.85 or pos.y > 1.95 or absf(pos.z) > 1.20:
+		if pos.x < 0.20 or pos.x > 2.35 or pos.y < 0.85 or pos.y > contact_max_y or absf(pos.z) > 1.20:
 			continue
 		var travel := current.distance_to(pos + Vector3(0.10, 0.0, 0.0))
 		if not _plan_valid and travel > move_speed * maxf(t - 0.055, 0.0):

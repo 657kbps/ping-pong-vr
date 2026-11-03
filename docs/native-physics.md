@@ -34,21 +34,21 @@ The script selects the NDK LLVM linker and Android API 26. `--ndk PATH` and `--a
 
 `NativePhysics.kernel()` lazily instantiates `PingPongPhysics`. `NativePhysics.require_runtime()` is the startup gate: it requires `PingPongPhysics`, `RustBallKernel` and `RustSoftNet`, and exits the game with an error when the library is missing. There is no GDScript physics fallback.
 
-The packaged default profile is `res://physics_profiles/measured-v2.json`, which uses the measurement-derived tables documented in [physics-measurements.md](physics-measurements.md). `physics_profiles/default-v1.json` remains the pre-measurement gameplay baseline for calibration comparison.
+The packaged default profile is `res://physics_profiles/measured-v3.json`, which uses the measurement-derived tables documented in [physics-measurements.md](physics-measurements.md). `physics_profiles/default-v1.json` remains the pre-measurement gameplay baseline for calibration comparison.
 
 Rust is the only physics backend. `PINGPONG_BALL_BACKEND`, `PINGPONG_PHYSICS` and the old `pingpong/physics/backend` switch no longer exist. Jolt still owns the paddle bodies used for controller tracking; the ball is a frozen transform host stepped only by `RustBallKernel`, and the net is stepped only by `RustSoftNet`.
 
 Profile priority, from lowest to highest:
 
 1. Exact defaults from `GameConstants`.
-2. `res://physics_profiles/measured-v2.json`.
+2. `res://physics_profiles/measured-v3.json`.
 3. The project setting `pingpong/physics/profile_path`.
 4. A `user://physics_selection.json` object, for example `{"profile":"user://physics_profiles/custom.json"}`.
 5. The `PINGPONG_PHYSICS_PROFILE` environment variable.
 
 Profile JSON may omit fields, which receive defaults. Optional `table_speed_points`, `table_restitution_values` and `table_friction_values` arrays define interpolated coefficients against normal impact speed; all three default to empty, preserving the scalar coefficients. Nonempty arrays must have matching lengths.
 
-Optional `aero_tables` stores the Sony AI measured aerodynamic model: `drag_rows` contain `speed`, `spin_points` and `cd_values`; `magnus_rows` contain `speed` and the piecewise `m1/s/omega_b/a/b/c` coefficients. When present, the native core evaluates `CD(Re, Sp)` and `CM(v, |omega|)` directly and ignores the legacy one-dimensional `drag_speed_*` / `magnus_*` fields. `measured-v2` additionally scales the 2.5 and 7.5 m/s drag rows by 0.90 from the AIMY zero-spin train split; the 12.5–17.5 m/s rows and all CM rows stay at the Sony values. Drag rows are linearly interpolated in speed and extrapolated from 17.5 to 30 m/s; Magnus rows are clipped to their measured 2.0–17.0 m/s range.
+Optional `aero_tables` stores the Sony AI measured aerodynamic model: `drag_rows` contain `speed`, `spin_points` and `cd_values`; `magnus_rows` contain `speed` and the piecewise `m1/s/omega_b/a/b/c` coefficients. When present, the native core evaluates `CD(Re, Sp)` and `CM(v, |omega|)` directly and ignores the legacy one-dimensional `drag_speed_*` / `magnus_*` fields. `measured-v3` additionally scales the 2.5 and 7.5 m/s drag rows by 0.70 from the AIMY zero-spin train split; the 12.5–17.5 m/s rows and all CM rows stay at the Sony values. Drag rows are linearly interpolated in speed and extrapolated from 17.5 to 30 m/s; Magnus rows are clipped to their measured 2.0–17.0 m/s range.
 
 Rubber presets may additionally contain optional `restitution_slope_per_m_s` and `spin_damping`. The former selects the measured linear law `e = e0 + slope * |vn|` instead of the legacy exponential decay; the latter multiplies the ball spin component normal to the contact surface. Omitting either field preserves the old behavior.
 

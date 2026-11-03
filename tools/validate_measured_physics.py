@@ -236,7 +236,7 @@ def aimy_report(profile):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", default=str(ROOT / "physics_profiles" / "measured-v2.json"))
+    parser.add_argument("--profile", default=str(ROOT / "physics_profiles" / "measured-v3.json"))
     parser.add_argument("--output", default=str(ROOT / "tests" / "results" / "measured-physics-validation.json"))
     args = parser.parse_args()
     profile = json.loads(Path(args.profile).read_text())

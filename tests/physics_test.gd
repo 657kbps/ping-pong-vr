@@ -96,7 +96,7 @@ func _test_air_curves() -> void:
 	var drag_mid := GameConstants.drag_coefficient(15.0)
 	var drag_high := GameConstants.drag_coefficient(35.0)
 	_check("drag curve is positive across the shot range", drag_low > 0.10 and drag_high > 0.10)
-	_check("AIMY low-speed drag correction stays in measured range", drag_low > 0.12 and drag_low < 0.16)
+	_check("AIMY low-speed drag correction stays in measured range", drag_low > 0.08 and drag_low < 0.12)
 	_check("high-speed drag stays on the Sony plateau", drag_high <= drag_mid + 0.001)
 	var magnus_linear := GameConstants.magnus_coefficient(6.0, Vector3(0.0, 0.0, 60.0))
 	var magnus_saturated := GameConstants.magnus_coefficient(6.0, Vector3(0.0, 0.0, 600.0))

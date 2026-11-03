@@ -1,0 +1,253 @@
+{
+  "schema_version": 1,
+  "profile_id": "measured-v3",
+  "drag_speed_points": [
+    0.0,
+    2.5,
+    7.5,
+    12.5,
+    17.5,
+    30.0,
+    42.0
+  ],
+  "drag_speed_values": [
+    0.10976,
+    0.10976,
+    0.09779,
+    0.134,
+    0.134,
+    0.134,
+    0.134
+  ],
+  "magnus_speed_points": [
+    0.0,
+    6.0,
+    15.0,
+    28.0,
+    42.0
+  ],
+  "magnus_speed_values": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "magnus_coeff": 0.0022,
+  "magnus_spin_ratio_knee": 0.35,
+  "magnus_saturation_floor": 0.82,
+  "spin_decay": 0.3,
+  "table_restitution": 0.9,
+  "table_friction": 0.25,
+  "table_speed_points": [
+    0.0,
+    2.0,
+    5.0,
+    10.0,
+    15.0,
+    20.0,
+    25.0,
+    30.0,
+    42.0
+  ],
+  "table_restitution_values": [
+    0.9,
+    0.92,
+    0.93,
+    0.946,
+    0.898,
+    0.85,
+    0.802,
+    0.754,
+    0.7
+  ],
+  "table_friction_values": [
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25,
+    0.25
+  ],
+  "rubber_speed_decay": 12.0,
+  "rubber_presets": {
+    "soft": {
+      "name": "SOFT",
+      "restitution_at_rest": 0.813,
+      "restitution_at_speed": 0.634,
+      "restitution_slope_per_m_s": -0.0179,
+      "friction": 0.6,
+      "lateral_restitution": 0.65,
+      "throw_coefficient": 1.0,
+      "spin_damping": 0.805
+    },
+    "balanced": {
+      "name": "BALANCED",
+      "restitution_at_rest": 0.87,
+      "restitution_at_speed": 0.685,
+      "restitution_slope_per_m_s": -0.0185,
+      "friction": 0.6,
+      "lateral_restitution": 0.65,
+      "throw_coefficient": 1.0,
+      "spin_damping": 0.805
+    },
+    "hard": {
+      "name": "HARD",
+      "restitution_at_rest": 0.917,
+      "restitution_at_speed": 0.7,
+      "restitution_slope_per_m_s": -0.0217,
+      "friction": 0.6,
+      "lateral_restitution": 0.65,
+      "throw_coefficient": 1.0,
+      "spin_damping": 0.805
+    }
+  },
+  "aero_tables": {
+    "drag_rows": [
+      {
+        "speed": 2.5,
+        "spin_points": [
+          0.0,
+          0.3,
+          0.7,
+          0.95,
+          1.5,
+          2.0
+        ],
+        "cd_values": [
+          0.385,
+          0.385,
+          0.385,
+          0.385,
+          0.385,
+          0.385
+        ]
+      },
+      {
+        "speed": 7.5,
+        "spin_points": [
+          0.0,
+          0.4,
+          0.75,
+          1.1,
+          1.3,
+          2.0
+        ],
+        "cd_values": [
+          0.343,
+          0.343,
+          0.385,
+          0.336,
+          0.371,
+          0.371
+        ]
+      },
+      {
+        "speed": 12.5,
+        "spin_points": [
+          0.0,
+          0.4,
+          0.62,
+          0.95,
+          1.3,
+          2.0
+        ],
+        "cd_values": [
+          0.47,
+          0.47,
+          0.53,
+          0.41,
+          0.48,
+          0.48
+        ]
+      },
+      {
+        "speed": 17.5,
+        "spin_points": [
+          0.0,
+          0.4,
+          0.5,
+          0.84,
+          1.2,
+          2.0
+        ],
+        "cd_values": [
+          0.47,
+          0.47,
+          0.51,
+          0.37,
+          0.45,
+          0.45
+        ]
+      }
+    ],
+    "magnus_rows": [
+      {
+        "speed": 2.0,
+        "m1": 0.0,
+        "s": 0.08,
+        "omega_b": 150.0,
+        "a": -1.852e-07,
+        "b": -0.0001296,
+        "c": 0.0983
+      },
+      {
+        "speed": 3.5,
+        "m1": -0.0011,
+        "s": 0.31,
+        "omega_b": 200.0,
+        "a": -1.667e-07,
+        "b": -3.333e-05,
+        "c": 0.1
+      },
+      {
+        "speed": 7.5,
+        "m1": -0.0008,
+        "s": 0.37,
+        "omega_b": 350.0,
+        "a": -2e-07,
+        "b": 0.00017,
+        "c": 0.0587
+      },
+      {
+        "speed": 10.5,
+        "m1": -0.000658,
+        "s": 0.375,
+        "omega_b": 440.0,
+        "a": -2.604e-07,
+        "b": 0.0003646,
+        "c": -0.0225
+      },
+      {
+        "speed": 13.5,
+        "m1": -0.00056,
+        "s": 0.383,
+        "omega_b": 550.0,
+        "a": -3.571e-07,
+        "b": 0.0005357,
+        "c": -0.0893
+      },
+      {
+        "speed": 17.0,
+        "m1": -0.000448,
+        "s": 0.371,
+        "omega_b": 650.0,
+        "a": -1e-07,
+        "b": 0.00023,
+        "c": -0.0375
+      }
+    ]
+  },
+  "calibration": {
+    "status": "measurement-derived-v3",
+    "provenance": "Aerodynamics: Sony AI CD(Re,Sp)/CM(v,omega) with AIMY zero-spin low-speed correction (367 stable equal-wheel segments, 80/20 trajectory split); table: TT3D raw/eval split plus PMC 2017 high-speed regression; rubber: tt_rackets train/test split, linear normal COR + fitted tangential parameters; spin damping: Sony AI es=0.805. Reference package: reference_data/table_tennis.",
+    "version": 3,
+    "low_speed_drag": "Sony 2.5/7.5 m/s CD rows scaled by 0.70 from AIMY 80/20 zero-spin train fit; high-speed rows and CM unchanged. AI high_arc and recorded net fixtures were recalibrated against this setting.",
+    "table_validation": "TT3D eval split RMSE 0.055, MAE 0.044, bias +0.006; high-speed 10–30 m/s remains PMC regression prior (no independent raw high-speed table set).",
+    "rubber_validation": "tt_rackets train fit, test evaluation: normal COR RMSE 0.024–0.035; tangential model fitted on train (mu=0.60, lateral=0.65), tested on held-out split.",
+    "limitations": "No direct spin ground truth in AIMY; CM table remains Sony prior. Tangential model is a lumped effective model, not a full rubber GP. High-speed table data still not independently measured."
+  }
+}
