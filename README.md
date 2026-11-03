@@ -1,6 +1,6 @@
 # Ping Pong VR
 
-基于 **Godot 4.7.2、OpenXR 和 Jolt Physics** 的 VR 乒乓球项目，面向头显与双控制器游玩。提供玩家对战 AI、比赛计分、左右手选择，以及用于物理调校的训练场。
+基于 **Godot 4.7.2、OpenXR 和 Rust 原生物理** 的 VR 乒乓球项目（Jolt 负责球拍刚体与控制器跟踪），面向头显与双控制器游玩。提供玩家对战 AI、比赛计分、左右手选择，以及用于物理调校的训练场。
 
 当前实现使用 Blender Cycles 离线光照图集、运行时静态合批、可变形球网、真实碰撞音效与持拍手触觉反馈。桌面窗口用于镜像或开发预览；无头模式用于自动验证。
 
@@ -8,7 +8,7 @@
 
 | 用途 | 要求 |
 | --- | --- |
-| 编辑与运行 | Godot **4.7.2 stable**，使用内置 Jolt Physics |
+| 编辑与运行 | Godot **4.7.2 stable**；球/球拍/球网使用 Rust GDExtension，Jolt 负责球拍刚体与控制器跟踪 |
 | VR 游玩 | 支持 OpenXR 的头显、双控制器及已启动的 OpenXR runtime，例如 SteamVR、PICO Connect 或 Quest Link |
 | 自动测试 | Godot 4.7.2、PowerShell 7；常规测试不需要头显 |
 | Android / PICO 构建 | 匹配版本的 Godot Android 导出模板、Android SDK、JDK、apktool、PICO OpenXR loader 与本地签名配置，详见[构建说明](docs/apk-build.md) |

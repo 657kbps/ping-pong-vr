@@ -13,22 +13,22 @@ $godot = 'godot'
 
 `RenderFps` 控制固定显示帧率，物理频率仍为项目设置的 180 Hz。各套件输出会写入 `tests/results/`；目录内容是本地产物，只有 `.gdignore` 入库。相机机位等稳定输入放在 [fixtures/cycles/views.json](fixtures/cycles/views.json)。
 
-## Rust 与原生 / GDScript 双路径回归
+## Rust 原生回归
 
 先构建当前平台的扩展，再执行跨平台 Python 入口：
 
 ```sh
 python3 scripts/build_native_physics.py linux --test
 CARGO_HOME="$PWD/.cargo-cache" cargo test --locked --manifest-path rust/Cargo.toml --workspace
-python3 tests/run_tests.py --backend all
-python3 tests/run_tests.py --backend native --fps 72 90 120
+python3 tests/run_tests.py
+python3 tests/run_tests.py --fps 72 90 120
 ```
 
-Windows 将构建命令的平台改为 `windows --arch x86_64`。`run_tests.py` 检查退出码、非空测试结果和引擎诊断，支持 `--suite hit_lab --suite ai_test` 选择套件；每次原生运行都会先要求扩展的三个类成功注册，避免缺少动态库时自动回退造成假通过。原生专项测试包含共享参数、轨迹/击球批量求解、profile 热加载、软网状态与睡眠、零分配内循环、网格数值一致性和纹理编码。日志写入本地 `tests/results/`。
+Windows 将构建命令的平台改为 `windows --arch x86_64`。`run_tests.py` 检查退出码、非空测试结果和引擎诊断，支持 `--suite hit_lab --suite ai_test` 选择套件；每次运行都会先要求扩展的三个类成功注册，缺少原生库直接失败。原生专项测试包含共享参数、轨迹/击球批量求解、profile 热加载、软网状态与睡眠、零分配内循环、网格数值一致性和纹理编码。日志写入本地 `tests/results/`。
 
-球体接触实验和 AI 套件对当前选择的后端运行；原有 Jolt 接触回归由 `--backend gdscript` 保留。原生球体采用最长 1 ms 的子步，保持计分与游戏事件接口；专项回归还覆盖同一物理步内先碰网、再落台的事件顺序。构建与分阶段切换见 [native-physics.md](../docs/native-physics.md)，标定 CLI、测量格式和设备遥测见 [physics-calibration.md](../docs/physics-calibration.md)，测试与实测性能见[验证记录](../docs/native-physics-validation.md)。
+球体接触和 AI 套件全部跑 Rust 球/球拍/球网内核；Jolt 只负责球拍刚体和控制器跟踪。原生球体采用最长 1 ms 的子步，保持计分与游戏事件接口；专项回归还覆盖同一物理步内先碰网、再落台的事件顺序。构建与 profile 见 [native-physics.md](../docs/native-physics.md)，标定 CLI、测量格式和设备遥测见 [physics-calibration.md](../docs/physics-calibration.md)，实测拟合与性能见[物理数据说明](../docs/physics-measurements.md)。
 
-新增的[球网显示回归](net_render_test.gd)读取实际导入网格，检查形变覆盖、纹理采样、范围与缓存；[球网接触回归](net_contact_test.gd)分别覆盖实体响应、擦边计分和高速 CCD。[碰撞捕获回归](collision_capture_test.gd)要求原生桥，验证近拍记录、姿态时间戳和接触状态；这些均由 Python 入口执行，捕获专项在 GDScript 回退模式下跳过。
+[球网显示回归](net_render_test.gd)读取实际导入网格，检查形变覆盖、纹理采样、范围与缓存；[球网接触回归](net_contact_test.gd)覆盖实体响应、擦边计分和高速 CCD；[碰撞捕获回归](collision_capture_test.gd)验证近拍记录、姿态时间戳和接触状态。
 
 ## Python 回归
 

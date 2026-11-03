@@ -75,28 +75,11 @@ var last_hit_incoming_velocity := Vector3.ZERO
 var last_hit_incoming_spin := Vector3.ZERO
 var last_hit_paddle_velocity := Vector3.ZERO
 var last_hit_used_rubber := false
-# Contact-monitor pairs can flicker while a ball remains against the rubber.
-# Require a geometric gap as well as absence from the solver before rearming.
-const PADDLE_SEPARATION_GAP := 0.002
-# A continuing stroke can genuinely separate and reenter after 93–110ms.
-# Suppress these same-swing recollisions independently of manifold lifetime.
-const PADDLE_RECONTACT_GUARD_MS := 150
-var _paddle_contact_episodes: Dictionary = {}
-var _paddle_hit_ms: Dictionary = {}
-var _last_accepted_paddle_id := 0
-var _solver_paddle_contacts: Dictionary = {}
-var _paddle_separation_query: PhysicsShapeQueryParameters3D
 var last_contact_normal := Vector3.ZERO
 var last_contact_position := Vector3.ZERO
 var last_contact_paddle = null
-var _last_contact_impulse := Vector3.ZERO
-# Jolt rounds this 50 mm box by ~0.5 mm. Keep that upper rim within the
-# playing surface without admitting the vertical side (which has normal.y=0).
-const TABLE_TOP_CONTACT_TOLERANCE := 0.001
-const TABLE_UP_NORMAL_EPSILON := 0.0001
 var last_table_normal := Vector3.ZERO
 var last_table_position := Vector3.ZERO
-var _table_contacts: Dictionary = {}
 var _trail_points: Array = []
 var _trail_speeds: Array = []
 var _trail_mesh: ImmediateMesh
@@ -107,9 +90,7 @@ var _ball_material: StandardMaterial3D
 var _shadow: MeshInstance3D
 var _shadow_material: ShaderMaterial
 var _soft_nets: Array = []
-var _table_bodies: Array = []
 var _native_ball: Variant = null
-var _native_full := false
 var _native_prediction: Dictionary = {}
 var _telemetry_tick := 0
 var _telemetry_segment := 0
@@ -121,15 +102,11 @@ func _ready() -> void:
 	mass = GameConstants.BALL_MASS
 	inertia = Vector3.ONE * GameConstants.BALL_INERTIA
 	gravity_scale = 1.0
-	continuous_cd = true
-	contact_monitor = true
-	max_contacts_reported = 8
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	linear_damp = 0.0
 	angular_damp = float(NativePhysics.value("spin_decay", GameConstants.SPIN_DECAY))
 	collision_layer = 2
-	collision_mask = 4 | 8 | 16 | 32 | 64
 	can_sleep = false
 
 	var material := PhysicsMaterial.new()
@@ -145,30 +122,21 @@ func _ready() -> void:
 	collision.name = "BallCollision"
 	collision.shape = shape
 	add_child(collision)
-	var separation_shape := SphereShape3D.new()
-	separation_shape.radius = GameConstants.BALL_RADIUS + PADDLE_SEPARATION_GAP
-	_paddle_separation_query = PhysicsShapeQueryParameters3D.new()
-	_paddle_separation_query.shape = separation_shape
-	_paddle_separation_query.collision_mask = 4
-	_paddle_separation_query.exclude = [get_rid()]
-
 	_build_visuals()
 	_update_shadow()
 	_update_trail()
-	body_entered.connect(_on_body_entered)
 	freeze = true
+	freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
 	visible = false
-	if NativePhysics.available() and ClassDB.class_exists("RustBallKernel") and NativePhysics.ball_backend() != "jolt":
-		_native_ball = ClassDB.instantiate("RustBallKernel")
-		_native_full = NativePhysics.ball_backend() == "native"
-		# Dedicated ball state moves explicitly; Jolt still drives held bats and
-		# supplies the geometry queries used by their tracking correction.
-		if _native_full:
-			collision_mask = 0
-			freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
-			process_physics_priority = 10
-		else:
-			custom_integrator = true
+	# Jolt still drives held bats; the ball itself is stepped only by Rust.
+	collision_mask = 0
+	process_physics_priority = 10
+	if not ClassDB.class_exists("RustBallKernel"):
+		push_error("RustBallKernel is required; the GDScript ball fallback has been removed.")
+		return
+	_native_ball = ClassDB.instantiate("RustBallKernel")
+	if _native_ball == null:
+		push_error("RustBallKernel failed to instantiate.")
 	_setup_physics_telemetry()
 	_collision_capture_enabled = PhysicsTelemetry.enabled() and bool(ProjectSettings.get_setting("physics/telemetry/collision_capture", false))
 
@@ -195,7 +163,8 @@ func set_simulation_enabled(value: bool) -> void:
 
 
 func _update_freeze() -> void:
-	freeze = _native_full or not simulation_enabled or not active or held or grabbed
+	# The RigidBody3D is a transform host only; Rust owns ball integration.
+	freeze = true
 
 
 func _reset_ball_tracking() -> void:
@@ -210,17 +179,11 @@ func _reset_ball_tracking() -> void:
 	ai_bounces_since_hit = 0
 	last_bounce_side = 0
 	is_serve = false
-	_paddle_contact_episodes.clear()
-	_paddle_hit_ms.clear()
-	_last_accepted_paddle_id = 0
-	_solver_paddle_contacts.clear()
-	_table_contacts.clear()
 	last_table_normal = Vector3.ZERO
 	last_table_position = Vector3.ZERO
 	last_contact_paddle = null
 	last_contact_normal = Vector3.ZERO
 	last_contact_position = Vector3.ZERO
-	_last_contact_impulse = Vector3.ZERO
 	_trail_points.clear()
 	_trail_speeds.clear()
 	_update_trail()
@@ -388,147 +351,12 @@ func freeze_in_place() -> void:
 	_update_trail()
 
 
-func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
-	if simulation_enabled and active and not held and not grabbed:
-		# Use this step's velocity, including the last contact result. Applying
-		# forces in _physics_process sampled an older velocity across bounces.
-		if _native_ball != null and not _native_full:
-			var flight: Dictionary = _native_ball.flight_velocity(state.linear_velocity,
-					state.angular_velocity, state.step, gravity_scale, NativePhysics.profile_json())
-			state.linear_velocity = flight["velocity"]
-			state.angular_velocity = flight["spin"]
-		else:
-			var acceleration := GameConstants.air_acceleration(state.linear_velocity,
-					state.angular_velocity) - GameConstants.GRAVITY
-			state.apply_central_force(acceleration * mass)
-		state.linear_velocity = state.linear_velocity.limit_length(GameConstants.BALL_MAX_SPEED)
-		state.angular_velocity = GameConstants.limit_spin(state.angular_velocity)
-		# The net is a deformable cloth, not a rigid wall. Resolve its swept
-		# contact in the same integration step as the ball's flight.
-		for soft_net in _soft_net_nodes():
-			if is_instance_valid(soft_net) and soft_net.has_method("resolve_ball"):
-				soft_net.resolve_ball(self, state)
-	# Contact data comes from the same solver that produces the rebound.
-	last_contact_normal = Vector3.ZERO
-	last_contact_position = Vector3.ZERO
-	last_contact_paddle = null
-	_last_contact_impulse = Vector3.ZERO
-	last_table_normal = Vector3.ZERO
-	last_table_position = Vector3.ZERO
-	_table_contacts.clear()
-	_solver_paddle_contacts.clear()
-	for contact_index in range(state.get_contact_count()):
-		var collider := state.get_contact_collider_object(contact_index)
-		if collider is Node:
-			var normal := state.get_contact_local_normal(contact_index).normalized()
-			var contact_point := state.get_contact_local_position(contact_index)
-			if collider.is_in_group("paddle"):
-				last_contact_normal = normal
-				last_contact_position = contact_point
-				last_contact_paddle = collider.get_meta("paddle_node", null)
-				if is_instance_valid(last_contact_paddle):
-					_solver_paddle_contacts[last_contact_paddle.get_instance_id()] = true
-				_last_contact_impulse = state.get_contact_impulse(contact_index)
-			elif collider.is_in_group("table"):
-				# local_position is the BALL witness and can penetrate the box.
-				# collider_position is the table witness in world coordinates.
-				var surface_point := state.get_contact_collider_position(contact_index)
-				var top_contact := _is_table_top_contact(surface_point, normal)
-				var collider_id := collider.get_instance_id()
-				var previous: Dictionary = _table_contacts.get(collider_id, {})
-				# A manifold may include both the upper rim and the side. A later
-				# side contact must not overwrite evidence of a legal top touch.
-				if previous.is_empty() or (top_contact and not bool(previous["top"])):
-					_table_contacts[collider_id] = {
-						"normal": normal, "position": surface_point, "top": top_contact,
-					}
-
-
-static func _is_table_top_contact(surface_point: Vector3, normal: Vector3) -> bool:
-	# Judge the surface actually touched, not the centre after integration:
-	# a shallow edge rebound can already be below/outside the table here.
-	# Any upward rim normal is valid; vertical sides and the underside are not.
-	return normal.y > TABLE_UP_NORMAL_EPSILON \
-			and absf(surface_point.y - GameConstants.TABLE_TOP) <= TABLE_TOP_CONTACT_TOLERANCE \
-			and absf(surface_point.x) <= GameConstants.TABLE_HALF_LENGTH + TABLE_TOP_CONTACT_TOLERANCE \
-			and absf(surface_point.z) <= GameConstants.TABLE_HALF_WIDTH + TABLE_TOP_CONTACT_TOLERANCE
-
-
-func _refresh_paddle_contact_episodes() -> void:
-	if _paddle_contact_episodes.is_empty():
-		return
-	var possibly_separated := false
-	for paddle_id in _paddle_contact_episodes:
-		if not _solver_paddle_contacts.has(paddle_id):
-			possibly_separated = true
-			break
-	if not possibly_separated:
-		return
-	# body_exited and a missing solver manifold alone are not reliable: thin
-	# rotating blades can flicker for a step while still touching the ball.
-	# Query the real blade AND handle shapes with a small hysteresis shell.
-	_paddle_separation_query.transform = Transform3D(Basis.IDENTITY, global_position)
-	var nearby_paddles: Dictionary = {}
-	for overlap in get_world_3d().direct_space_state.intersect_shape(_paddle_separation_query, 32):
-		var body = overlap.get("collider")
-		if is_instance_valid(body) and body.is_in_group("paddle"):
-			var paddle = body.get_meta("paddle_node", null)
-			if is_instance_valid(paddle):
-				nearby_paddles[paddle.get_instance_id()] = true
-	for paddle_id in _paddle_contact_episodes.keys():
-		if not _solver_paddle_contacts.has(paddle_id) and not nearby_paddles.has(paddle_id):
-			_paddle_contact_episodes.erase(paddle_id)
-
-
 func _physics_process(_delta: float) -> void:
 	if not simulation_enabled or not active or held or grabbed:
 		return
-	var started := Time.get_ticks_usec()
-	_refresh_paddle_contact_episodes()
-	if _native_full and is_physics_processing():
-		_step_native_ball(_delta)
-		_sample_trail_points()
-		_check_play_area()
-		return
-
-	# An initial speculative overlap can precede the actual strike. Jolt
-	# then keeps the pair touching and sends no second body_entered event.
-	# Revisit a persistent contact only when the solver reports a real impulse.
-	if is_instance_valid(last_contact_paddle) and _last_contact_impulse.length() > mass * 0.05:
-		_on_body_entered(last_contact_paddle)
-	_last_spin = spin
-	_last_velocity = velocity
-	# Set material before the next contact solve using relative NORMAL
-	# speed. Tangential brushing creates spin through friction, not bounce.
-	_sync_jolt_profile()
-	for paddle in paddles:
-		if is_instance_valid(paddle):
-			paddle.prepare_rubber_contact(velocity, global_position)
-	# Keep 180 Hz trail samples, but submit its mesh only once per rendered
-	# frame in _process. Physics can run multiple times before one draw.
+	_step_native_ball(_delta)
 	_sample_trail_points()
-
 	_check_play_area()
-	if PhysicsTelemetry.enabled():
-		PhysicsTelemetry.record("physics_timing", {"duration_us": Time.get_ticks_usec() - started, "backend": "jolt"})
-		_record_trajectory_sample()
-
-
-func _sync_jolt_profile() -> void:
-	var decay := float(NativePhysics.value("spin_decay", GameConstants.SPIN_DECAY))
-	if angular_damp != decay:
-		angular_damp = decay
-	if _table_bodies.is_empty():
-		_table_bodies = get_tree().get_nodes_in_group("table")
-	var coefficients := GameConstants.table_coefficients(absf(velocity.y))
-	for body in _table_bodies:
-		if is_instance_valid(body) and body is StaticBody3D:
-			var material: PhysicsMaterial = body.physics_material_override
-			if material != null:
-				if not is_equal_approx(material.bounce, coefficients.x):
-					material.bounce = coefficients.x
-				if not is_equal_approx(material.friction, coefficients.y):
-					material.friction = coefficients.y
 
 
 func _check_play_area() -> void:
@@ -763,192 +591,10 @@ func _setup_physics_telemetry() -> void:
 		return
 	launched.connect(func(_p): _telemetry_tick += 1)
 	released.connect(func(_p): _telemetry_tick += 1)
-	if not _native_full:
-		paddle_hit.connect(func(paddle, _position, _speed, normal):
-			PhysicsTelemetry.record("paddle_hit", {"velocity_in": last_hit_incoming_velocity,
-				"spin_in": last_hit_incoming_spin, "velocity_out": velocity, "spin_out": spin,
-				"normal": normal, "paddle_velocity": last_hit_paddle_velocity,
-				"rubber": paddle.last_rubber_profile_name.to_lower()})
-			_telemetry_segment += 1
-			_native_prediction.clear())
-		table_bounced.connect(func(_position, _speed, _side):
-			_record_native_contact("table_bounced", {"incoming_velocity": _last_velocity, "incoming_spin": _last_spin,
-				"velocity": velocity, "spin": spin, "normal": last_table_normal,
-				"paddle_velocity": Vector3.ZERO, "position": last_table_position})
-			_telemetry_segment += 1
-			_native_prediction.clear())
-		floor_bounced.connect(func(_position, _speed):
-			_telemetry_segment += 1
-			_native_prediction.clear())
-		net_touched.connect(func(_position, _speed):
-			_telemetry_segment += 1
-			_native_prediction.clear())
-		table_edge_touched.connect(func(_position, _speed, _normal):
-			_telemetry_segment += 1
-			_native_prediction.clear())
 
 
 func _exit_tree() -> void:
 	PhysicsTelemetry.flush()
-
-
-func _apply_rubber_response(paddle, contact_point: Vector3, normal: Vector3) -> bool:
-	if not paddle.has_method("is_rubber_contact") \
-			or not paddle.is_rubber_contact(contact_point, normal):
-		return false
-	var n := normal.normalized()
-	var incident_velocity := _last_velocity
-	var incident_spin := _last_spin
-	var paddle_velocity: Vector3 = paddle.get_impact_velocity(contact_point)
-	# The solver normal points out of the paddle. Never flip it to force an
-	# approaching hit: a separating overlap is not a second rubber impact.
-	var profile: Dictionary = paddle.rubber_profile_for_normal(n)
-	var target := GameConstants.rubber_contact(
-			n, incident_velocity, incident_spin, paddle_velocity, profile)
-	if not bool(target.get("valid", false)):
-		return false
-	var normal_speed := float(target.get("normal_speed", 0.0))
-	if normal_speed < 0.05:
-		return false
-
-	# Use the shared analytic contact law for a clean rubber-face hit. Jolt has
-	# already found the time of impact and resolved position, but its isotropic
-	# PhysicsMaterial cannot express lateral restitution or throw. Replacing
-	# the outgoing state here makes the live hit and the AI's pre-shot
-	# simulation use the same equations, so planned net clearance is real.
-	var target_velocity: Vector3 = target["velocity"]
-	var target_spin: Vector3 = target["spin"]
-	if (target_velocity - paddle_velocity).dot(n) < 0.0:
-		return false
-	var before_energy := GameConstants.ball_kinetic_energy_relative(
-			incident_velocity, incident_spin, paddle_velocity)
-	var after_energy := GameConstants.ball_kinetic_energy_relative(
-			target_velocity, target_spin, paddle_velocity)
-	if after_energy > before_energy * 1.002 and after_energy > 0.0000001:
-		var energy_scale := sqrt(maxf(before_energy * 1.002, 0.0) / after_energy)
-		target_velocity = incident_velocity + (target_velocity - incident_velocity) * energy_scale
-		target_spin = incident_spin + (target_spin - incident_spin) * energy_scale
-	linear_velocity = target_velocity.limit_length(GameConstants.BALL_MAX_SPEED)
-	angular_velocity = GameConstants.limit_spin(target_spin)
-	last_rubber_normal_speed = normal_speed
-	last_rubber_tangential_speed = float(target.get("tangential_speed", 0.0))
-	last_rubber_reached_limit = bool(target.get("reached_frictional_limit", false))
-	if paddle.has_method("rubber_profile_for_normal"):
-		paddle.last_rubber_side = "front" if n.dot(paddle.global_basis.z) >= 0.0 else "back"
-		paddle.last_rubber_profile_name = str(profile.get("name", "CUSTOM"))
-		paddle.last_surface_restitution = float(target.get("normal_restitution",
-				paddle.last_surface_restitution))
-		paddle.last_lateral_restitution = float(profile.get("lateral_restitution", 0.6773))
-		paddle.last_throw_coefficient = float(profile.get("throw_coefficient", 1.0))
-	paddle.last_reached_frictional_limit = last_rubber_reached_limit
-	return true
-
-
-func _on_body_entered(body: Node) -> void:
-	if not active:
-		return
-	if body.is_in_group("paddle"):
-		var paddle = body.get_meta("paddle_node", null)
-		if paddle == null:
-			return
-		var paddle_id: int = paddle.get_instance_id()
-		# Jolt still resolves persistent contact normally; only the analytic
-		# first-impact response and gameplay event are consumed for this episode.
-		if _paddle_contact_episodes.has(paddle_id):
-			return
-		# Guard same-swing recontacts even after a genuine geometric separation.
-		# An intervening accepted hit from another paddle permits fast A-B-A.
-		# This guard cannot unlock a still-touching episode.
-		# Simulation time keeps scoring identical in accelerated/headless runs.
-		var now_ms := int(Engine.get_physics_frames() * 1000.0 / Engine.physics_ticks_per_second)
-		var last_ms := int(_paddle_hit_ms.get(paddle_id, -1000))
-		if _last_accepted_paddle_id == paddle_id and now_ms - last_ms < PADDLE_RECONTACT_GUARD_MS:
-			return
-
-		# Jolt finds the contact and resolves position/edge geometry. A clean
-		# rubber face is then evaluated by the shared analytic rubber law
-		# below. This is a physical contact model, not a scripted aim
-		# correction: the AI plans with exactly the same equations.
-		var normal := last_contact_normal if last_contact_paddle == paddle else Vector3.ZERO
-		if normal == Vector3.ZERO:
-			var blade_center: Vector3 = paddle.get_blade_global_position()
-			normal = (global_position - blade_center).normalized()
-		if normal == Vector3.ZERO:
-			normal = (linear_velocity * -1.0).normalized()
-
-		# Apply the contact law once per physical contact, before emitting, so
-		# sound, haptics, AI and match rules all observe the same final state.
-		var contact_point := last_contact_position if last_contact_paddle == paddle else Vector3.ZERO
-		if contact_point == Vector3.ZERO:
-			contact_point = global_position - normal * GameConstants.BALL_RADIUS
-		last_hit_incoming_velocity = _last_velocity
-		last_hit_incoming_spin = _last_spin
-		last_hit_paddle_velocity = paddle.get_impact_velocity(contact_point)
-		last_hit_used_rubber = false
-		last_rubber_normal_speed = 0.0
-		last_rubber_tangential_speed = 0.0
-		last_rubber_reached_limit = false
-		# body_entered also reports speculative/resting overlaps. Count only
-		# an approaching impact. Otherwise a departing ball can lose a point
-		# with essentially unchanged velocity (recorded at 98.089 s).
-		var approach := (_last_velocity - last_hit_paddle_velocity).dot(normal)
-		# A contact can be delivered after the scene-tree velocity snapshot
-		# already includes Jolt's rebound. Recover its incident state from the
-		# solver impulse instead of rejecting a real hit as separating. Zero
-		# impulse overlaps still fail the approach gate (double-hit protection).
-		if approach >= -0.05 and last_contact_paddle == paddle \
-				and _last_contact_impulse.dot(normal) > mass * 0.05:
-			_last_velocity = linear_velocity - _last_contact_impulse / mass
-			_last_spin = angular_velocity - (contact_point - global_position).cross(
-					_last_contact_impulse) / GameConstants.BALL_INERTIA
-			last_hit_incoming_velocity = _last_velocity
-			last_hit_incoming_spin = _last_spin
-			approach = (_last_velocity - last_hit_paddle_velocity).dot(normal)
-		if approach >= -0.05:
-			return
-		last_hit_used_rubber = _apply_rubber_response(paddle, contact_point, normal)
-		_paddle_hit_ms[paddle_id] = now_ms
-		_last_accepted_paddle_id = paddle_id
-		_paddle_contact_episodes[paddle_id] = true
-
-		rally_hits += 1
-		bounces_since_hit = 0
-		player_bounces_since_hit = 0
-		ai_bounces_since_hit = 0
-		last_bounce_side = 0
-		var impact := maxf(-approach, 0.0)
-		if paddle.has_method("on_ball_hit"):
-			paddle.on_ball_hit(self, global_position, normal)
-		paddle_hit.emit(paddle, global_position, impact, normal)
-		return
-
-	if body.is_in_group("table"):
-		var contact: Dictionary = _table_contacts.get(body.get_instance_id(), {})
-		if contact.is_empty():
-			return
-		last_table_normal = contact["normal"]
-		last_table_position = contact["position"]
-		if bool(contact["top"]):
-			var side := GameConstants.side_from_x(last_table_position.x)
-			bounces_since_hit += 1
-			last_bounce_side = side
-			if side == GameConstants.SIDE_AI:
-				ai_bounces_since_hit += 1
-			else:
-				player_bounces_since_hit += 1
-			table_bounced.emit(global_position, absf(_last_velocity.y), side)
-		else:
-			table_edge_touched.emit(global_position, _last_velocity.length(), last_table_normal)
-		return
-
-	if body.is_in_group("net"):
-		net_touched.emit(global_position, _last_velocity.length())
-		return
-
-	if body.is_in_group("floor"):
-		if absf(_last_velocity.y) > 0.20:
-			floor_bounced.emit(global_position, absf(_last_velocity.y))
-		return
 
 
 func _process(_delta: float) -> void:

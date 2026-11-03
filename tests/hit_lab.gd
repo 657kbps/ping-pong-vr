@@ -1,10 +1,8 @@
 extends Node
 
-# Dedicated hit laboratory.  Unlike a smoke test, this suite measures the
-# actual Jolt contact result for realistic ball speeds, off-centre hits, edge
-# misses, moving paddles and tilted racket faces.  It exists because a passing
-# smoke test can never tell you whether a 20 m/s ball tunnels through a paddle
-# or whether an edge hit sends the ball into the net.
+# Dedicated hit laboratory for the Rust ball kernel. It measures realistic
+# ball speeds, off-centre hits, edge misses, moving paddles and tilted racket
+# faces against the native collision sweep.
 #
 # Run:
 #   godot --headless --xr-mode off --path . --fixed-fps 60 \
@@ -20,7 +18,7 @@ var _room: Node3D
 
 func _ready() -> void:
 	await get_tree().process_frame
-	print("=== HIT LAB (GODOT JOLT CONTACT MATRIX) ===")
+	print("=== HIT LAB (RUST BALL CONTACT MATRIX) ===")
 	_room = Node3D.new()
 	add_child(_room)
 	RoomBuilder.build(_room)
@@ -44,10 +42,6 @@ func _ready() -> void:
 	await _test_chop_and_sidespin()
 	await _test_serve_toss()
 	await _test_tracking_pose_lag()
-	await _test_separating_contact()
-	await _test_paddle_contact_episodes()
-	await _test_post_swing_recontacts()
-	await _test_alternating_paddle_contacts()
 	await _test_retreating_contact()
 	await _test_pose_correction_near_ball()
 	await _test_two_sided_serve_tracking()
@@ -113,209 +107,6 @@ func _test_pose_correction_near_ball() -> void:
 	_check("yielded blade still receives incoming ball through CCD", bool(result["hit"]) and ball.velocity.x > 1.0,
 			"hit=%s v=%s blade=%s ball=%s" % [result["hit"], ball.velocity, paddle.get_blade_global_position(), ball.global_position])
 	await _cleanup(ball, paddle)
-
-
-func _test_separating_contact() -> void:
-	# Recorded 98.089 s: relative normal velocity +0.176 m/s, essentially
-	# unchanged ball velocity, yet body_entered awarded a double-hit fault.
-	var paddle := await _make_paddle(Vector3(-1.2, BLADE_Y, BLADE_Z), Vector3.RIGHT)
-	var ball := await _make_ball(Vector3(-0.9, BLADE_Y, BLADE_Z), Vector3.RIGHT * 4.404)
-	ball.last_contact_paddle = paddle
-	ball.last_contact_normal = Vector3.RIGHT
-	ball.last_contact_position = paddle.get_blade_global_position() + Vector3.RIGHT * 0.006
-	ball._last_velocity = Vector3.RIGHT * 4.404
-	ball._last_spin = Vector3.ZERO
-	ball._last_contact_impulse = Vector3.ZERO
-	paddle._commanded_linear_velocity = Vector3.RIGHT * 4.228
-	ball.last_rubber_tangential_speed = 12.0
-	var hits := {"count": 0}
-	ball.paddle_hit.connect(func(_p, _c, _s, _n): hits["count"] += 1)
-	ball._on_body_entered(paddle)
-	_check("departing overlap emits no hit or double-hit fault", int(hits["count"]) == 0 and ball.rally_hits == 0)
-	_check("departing overlap does not consume next contact", ball._paddle_hit_ms.is_empty() and ball._paddle_contact_episodes.is_empty())
-	_check("departing overlap clears stale rubber diagnostics", not ball.last_hit_used_rubber and ball.last_rubber_tangential_speed == 0.0)
-	_check("departing overlap preserves ball velocity", ball.velocity.distance_to(Vector3.RIGHT * 4.404) < 0.001)
-	# A genuine approaching contact must still be emitted, even if the
-	# engine body velocity has already recoiled away from its command.
-	ball._last_velocity = Vector3.LEFT * 3.0
-	paddle._commanded_linear_velocity = Vector3.RIGHT * 1.0
-	paddle.linear_velocity = Vector3.LEFT * 2.0
-	ball._on_body_entered(paddle)
-	var expected := GameConstants.rubber_contact(Vector3.RIGHT, Vector3.LEFT * 3.0,
-			Vector3.ZERO, Vector3.RIGHT, paddle.front_rubber)
-	_check("approaching impact uses commanded bat speed before recoil",
-			ball.velocity.distance_to(expected["velocity"]) < 0.001 and ball.last_hit_used_rubber)
-	_check("approaching impact emits exactly once", int(hits["count"]) == 1 and ball.rally_hits == 1)
-	ball._on_body_entered(paddle)
-	_check("same contact is still debounced", int(hits["count"]) == 1)
-	await _cleanup(ball, paddle)
-
-
-func _test_paddle_contact_episodes() -> void:
-	var paddle := await _make_paddle(Vector3(-1.2, BLADE_Y, BLADE_Z), Vector3.RIGHT)
-	var center := paddle.get_blade_global_position()
-	var surface := center + Vector3.RIGHT * (GameConstants.PADDLE_HALF_THICKNESS + GameConstants.BALL_RADIUS)
-	var ball := await _make_ball(surface, Vector3.ZERO)
-	# Hold geometry fixed and feed the same delayed solver manifold repeatedly.
-	# Real Jolt response/alternation is exercised separately below.
-	paddle.freeze = true
-	paddle.set_physics_process(false)
-	ball.freeze = true
-	ball.set_physics_process(false)
-	ball.gravity_scale = 0.0
-	ball.last_contact_paddle = paddle
-	ball.last_contact_normal = Vector3.RIGHT
-	ball.last_contact_position = center + Vector3.RIGHT * GameConstants.PADDLE_HALF_THICKNESS
-	ball._last_contact_impulse = Vector3.ZERO
-	ball._solver_paddle_contacts[paddle.get_instance_id()] = true
-	var hits := {"count": 0}
-	ball.paddle_hit.connect(func(_p, _c, _s, _n): hits["count"] += 1)
-	ball.velocity = Vector3.RIGHT
-	ball._on_body_entered(paddle)
-	_check("speculative manifold does not consume an episode", hits["count"] == 0 and ball._paddle_contact_episodes.is_empty())
-	# No second body_entered is necessary: a later real impact in the same
-	# manifold must still use the existing persistent-contact retry path.
-	ball.velocity = Vector3.LEFT * 3.0
-	ball._last_contact_impulse = Vector3.RIGHT * ball.mass
-	ball._physics_process(get_physics_process_delta_time())
-	_check("persistent speculative contact retries its first real impact", hits["count"] == 1 and ball.last_hit_used_rubber)
-	var first_incoming := ball.last_hit_incoming_velocity
-	for _frame in range(36):
-		await get_tree().physics_frame
-		ball.velocity = Vector3.RIGHT * 2.0
-		ball._last_contact_impulse = Vector3.RIGHT * ball.mass * 5.0
-		ball._physics_process(get_physics_process_delta_time())
-		ball._on_body_entered(paddle)
-	var episode_age := int(Engine.get_physics_frames() * 1000.0 / Engine.physics_ticks_per_second) - int(ball._paddle_hit_ms[paddle.get_instance_id()])
-	_check("continuous contact beyond 150ms emits exactly once", episode_age > PingPongBall.PADDLE_RECONTACT_GUARD_MS and hits["count"] == 1 and ball.rally_hits == 1)
-	_check("continuous manifold does not reapply analytic rubber impulse", ball.velocity.is_equal_approx(Vector3.RIGHT * 2.0))
-	_check("continuous manifold preserves accepted hit diagnostics", ball.last_hit_incoming_velocity.is_equal_approx(first_incoming))
-	# Missing solver contact alone is insufficient, including a 1mm gap
-	# smaller than the release shell. No body_exited timer is involved.
-	ball._solver_paddle_contacts.clear()
-	ball.global_position = surface + Vector3.RIGHT * 0.001
-	ball._refresh_paddle_contact_episodes()
-	ball.velocity = Vector3.LEFT * 3.0
-	ball._on_body_entered(paddle)
-	_check("one-step contact chatter inside separation shell stays latched", hits["count"] == 1 and ball._paddle_contact_episodes.has(paddle.get_instance_id()))
-	ball.global_position = surface + Vector3.RIGHT * 0.010
-	ball._solver_paddle_contacts[paddle.get_instance_id()] = true
-	ball._refresh_paddle_contact_episodes()
-	_check("solver contact cannot be reset by geometry alone", ball._paddle_contact_episodes.has(paddle.get_instance_id()))
-	ball._solver_paddle_contacts.clear()
-	ball._refresh_paddle_contact_episodes()
-	_check("clear geometric separation rearms accepted episode", ball._paddle_contact_episodes.is_empty())
-	ball.global_position = surface
-	ball.velocity = Vector3.LEFT * 3.0
-	ball._last_contact_impulse = Vector3.ZERO
-	ball._on_body_entered(paddle)
-	_check("real independent contact after separation is counted again", hits["count"] == 2 and ball.rally_hits == 2 and ball.last_hit_used_rubber)
-	ball.global_position = surface + Vector3.RIGHT * 0.010
-	ball._refresh_paddle_contact_episodes()
-	ball.global_position = surface
-	ball.velocity = Vector3.LEFT * 3.0
-	ball._on_body_entered(paddle)
-	_check("brief separated chatter retains per-paddle recontact guard", hits["count"] == 2)
-	ball.hold_at(surface)
-	_check("new ball resets episode and impulse snapshots", ball._paddle_contact_episodes.is_empty() and ball._paddle_hit_ms.is_empty() and ball._last_accepted_paddle_id == 0 and ball.last_contact_paddle == null and ball._last_contact_impulse == Vector3.ZERO)
-	await _cleanup(ball, paddle)
-
-
-func _stage_face_impact(ball: PingPongBall, paddle: Paddle, normal: Vector3, speed: float) -> void:
-	# Set incident solver inputs without changing cooldowns or episode state.
-	ball.global_position = paddle.get_blade_global_position() + normal * (
-			GameConstants.PADDLE_HALF_THICKNESS + GameConstants.BALL_RADIUS)
-	ball.last_contact_paddle = paddle
-	ball.last_contact_normal = normal
-	ball.last_contact_position = paddle.get_blade_global_position() + normal * GameConstants.PADDLE_HALF_THICKNESS
-	ball._last_contact_impulse = Vector3.ZERO
-	ball.velocity = -normal * speed
-	ball.spin = Vector3.ZERO
-
-
-func _test_post_swing_recontacts() -> void:
-	var left := await _make_paddle(Vector3(-1.2, BLADE_Y, BLADE_Z), Vector3.RIGHT)
-	var right := await _make_paddle(Vector3(-0.6, BLADE_Y, BLADE_Z), Vector3.LEFT)
-	for paddle in [left, right]:
-		paddle.freeze = true
-		paddle.set_physics_process(false)
-	# Recorded same-stroke secondary contacts. Physics ticks naturally round
-	# each sample up to the next available step (e.g. 93ms -> about 94ms).
-	for sample in [{"ms": 93, "speed": 0.076}, {"ms": 96, "speed": 2.001}, {"ms": 110, "speed": 0.063}]:
-		var ball := await _make_ball(Vector3(-0.95, BLADE_Y, BLADE_Z), Vector3.ZERO)
-		ball.freeze = true
-		ball.set_physics_process(false)
-		ball.gravity_scale = 0.0
-		var hits: Array[int] = []
-		ball.paddle_hit.connect(func(p, _c, _s, _n): hits.append(p.get_instance_id()))
-		_stage_face_impact(ball, left, Vector3.RIGHT, 3.0)
-		ball._on_body_entered(left)
-		var first_ms := int(ball._paddle_hit_ms.get(left.get_instance_id(), -1000))
-		_check("%dms recontact fixture starts with accepted hit" % sample["ms"], hits.size() == 1 and ball.last_hit_used_rubber)
-		# Real geometry moves 10mm clear of the blade; the production shape
-		# query must release the episode. Do not erase the episode in the test.
-		ball.global_position += Vector3.RIGHT * 0.010
-		ball._refresh_paddle_contact_episodes()
-		_check("%dms sample has reliable geometric separation" % sample["ms"], not ball._paddle_contact_episodes.has(left.get_instance_id()))
-		var elapsed_ms := 0
-		while elapsed_ms < int(sample["ms"]):
-			await get_tree().physics_frame
-			elapsed_ms = int(Engine.get_physics_frames() * 1000.0 / Engine.physics_ticks_per_second) - first_ms
-		_check("%dms sample advances simulation within 150ms window" % sample["ms"], elapsed_ms >= int(sample["ms"]) and elapsed_ms < 150, "actual=%dms" % elapsed_ms)
-		_stage_face_impact(ball, left, Vector3.RIGHT, float(sample["speed"]))
-		ball._on_body_entered(left)
-		_check("%dms separated same-stroke recontact emits no duplicate" % sample["ms"], hits.size() == 1 and ball.rally_hits == 1 and int(ball._paddle_hit_ms[left.get_instance_id()]) == first_ms)
-		# A speculative touch from the other paddle must not reset protection.
-		_stage_face_impact(ball, right, Vector3.LEFT, -1.0)
-		ball._on_body_entered(right)
-		_stage_face_impact(ball, left, Vector3.RIGHT, 3.0)
-		ball._on_body_entered(left)
-		_check("%dms speculative other paddle cannot unlock same-swing guard" % sample["ms"], hits.size() == 1)
-		# A real other-paddle hit DOES permit fast legal A-B-A, even though
-		# the first A hit is less than 150ms old. Geometry still releases B.
-		_stage_face_impact(ball, right, Vector3.LEFT, 3.0)
-		ball._on_body_entered(right)
-		_check("%dms guard is independent for the other paddle" % sample["ms"], hits.size() == 2 and hits[1] == right.get_instance_id() and ball.last_hit_used_rubber and ball.velocity.x < -0.5)
-		ball.global_position = Vector3(-0.95, BLADE_Y, BLADE_Z)
-		ball._refresh_paddle_contact_episodes()
-		_stage_face_impact(ball, left, Vector3.RIGHT, 3.0)
-		ball._on_body_entered(left)
-		_check("%dms window allows legal fast A-B-A after separation" % sample["ms"], hits.size() == 3 and hits[2] == left.get_instance_id() and ball.last_hit_used_rubber and ball.velocity.x > 0.5)
-		var latest_left_ms := int(ball._paddle_hit_ms[left.get_instance_id()])
-		ball.global_position += Vector3.RIGHT * 0.010
-		ball._refresh_paddle_contact_episodes()
-		elapsed_ms = 0
-		while elapsed_ms <= PingPongBall.PADDLE_RECONTACT_GUARD_MS:
-			await get_tree().physics_frame
-			elapsed_ms = int(Engine.get_physics_frames() * 1000.0 / Engine.physics_ticks_per_second) - latest_left_ms
-		_stage_face_impact(ball, left, Vector3.RIGHT, 3.0)
-		ball._on_body_entered(left)
-		_check("%dms sample accepts truly separated next same-paddle hit after 150ms" % sample["ms"], hits.size() == 4 and hits[3] == left.get_instance_id() and ball.rally_hits == 4 and ball.last_hit_used_rubber and ball.velocity.x > 0.5, "actual=%dms" % elapsed_ms)
-		ball.queue_free()
-		await get_tree().process_frame
-	right.queue_free()
-	await _cleanup(null, left)
-
-
-func _test_alternating_paddle_contacts() -> void:
-	var left := await _make_paddle(Vector3(-1.2, BLADE_Y, BLADE_Z), Vector3.RIGHT)
-	var right := await _make_paddle(Vector3(-0.6, BLADE_Y, BLADE_Z), Vector3.LEFT)
-	# Fixed physical blades provide a repeatable real Jolt A-B-A sequence.
-	for paddle in [left, right]:
-		paddle.freeze = true
-		paddle.set_physics_process(false)
-	var ball := await _make_ball(Vector3(-0.95, BLADE_Y, BLADE_Z), Vector3.LEFT * 4.0)
-	ball.gravity_scale = 0.0
-	var hits: Array[int] = []
-	ball.paddle_hit.connect(func(p, _c, _s, _n): hits.append(p.get_instance_id()))
-	for _frame in range(240):
-		await get_tree().physics_frame
-		if hits.size() >= 3:
-			break
-	_check("real separated Jolt impacts allow A-B-A paddle alternation", hits.size() >= 3 and hits[0] == left.get_instance_id() and hits[1] == right.get_instance_id() and hits[2] == left.get_instance_id(), "sequence=%s" % str(hits))
-	_check("reaccepted physical impact retains rubber rebound", hits.size() >= 3 and ball.last_hit_used_rubber and ball.velocity.x > 0.5)
-	right.queue_free()
-	await _cleanup(ball, left)
 
 
 func _test_retreating_contact() -> void:

@@ -1,8 +1,8 @@
 class_name NativePhysics
 extends RefCounted
 
-# Native is opportunistic: source checkouts without a built library run normally.
-# Set PINGPONG_PHYSICS=gdscript or pingpong/physics/backend="gdscript" for A/B tests.
+# The Rust GDExtension is the only physics backend. There is no script fallback:
+# a missing or incompatible native library is a startup error.
 const DEFAULT_PROFILE := "res://physics_profiles/measured-v1.json"
 const USER_SELECTION := "user://physics_selection.json"
 static var _attempted := false
@@ -11,35 +11,40 @@ static var _profile: Dictionary = {}
 static var _profile_text := ""
 
 
-static func enabled() -> bool:
-	var backend := OS.get_environment("PINGPONG_PHYSICS").strip_edges().to_lower()
-	if backend.is_empty():
-		backend = str(ProjectSettings.get_setting("pingpong/physics/backend", "native")).to_lower()
-	return backend != "gdscript"
-
-
-static func ball_backend() -> String:
-	var selected := OS.get_environment("PINGPONG_BALL_BACKEND").strip_edges().to_lower()
-	if selected.is_empty():
-		selected = str(ProjectSettings.get_setting("pingpong/physics/ball_backend", "native")).to_lower()
-	return selected if selected in ["native", "flight", "jolt"] else "native"
-
-
 static func available() -> bool:
 	return kernel() != null
 
 
 static func kernel() -> Variant:
-	if not enabled():
-		return null
 	if not _attempted:
 		_attempted = true
 		_ensure_profile()
-		if ClassDB.class_exists(&"PingPongPhysics"):
-			_kernel = ClassDB.instantiate(&"PingPongPhysics")
-			if _kernel != null and not bool(_kernel.load_profile_json(_profile_text)):
-				_kernel = null
+		if not ClassDB.class_exists(&"PingPongPhysics"):
+			push_error("PingPongPhysics GDExtension is required; build the native physics library before launching.")
+			return null
+		_kernel = ClassDB.instantiate(&"PingPongPhysics")
+		if _kernel == null or not bool(_kernel.load_profile_json(_profile_text)):
+			push_error("PingPongPhysics failed to initialize the measured physics profile.")
+			_kernel = null
 	return _kernel
+
+
+static func require_kernel() -> Variant:
+	var native: Variant = kernel()
+	assert(native != null, "Rust physics backend is required; GDScript fallback has been removed.")
+	return native
+
+
+# Startup gate: all three native classes are mandatory.
+static func require_runtime() -> bool:
+	if not FileAccess.file_exists(DEFAULT_PROFILE):
+		push_error("Measured physics profile is missing: " + DEFAULT_PROFILE)
+		return false
+	for native_class in ["PingPongPhysics", "RustBallKernel", "RustSoftNet"]:
+		if not ClassDB.class_exists(native_class):
+			push_error("Required native physics class is missing: " + native_class)
+			return false
+	return available()
 
 
 static func profile_json() -> String:

@@ -1,3 +1,5 @@
+> 历史验证记录：本文记录 GDScript 回退删除前的测试环境与数据；当前只支持 Rust 原生后端，`--backend`、`PINGPONG_PHYSICS` 和 `PINGPONG_BALL_BACKEND` 切换已移除。现行命令见 [tests/README.md](../tests/README.md)。
+
 # Native physics validation record
 
 Validated on 2026-11-03, Linux x86_64, AMD Ryzen 7 9700X (8 cores / 16 logical CPUs), Godot 4.7.2 Fedora with Jolt and 180 Hz physics. Both the distro toolchain and the project-local stable toolchain used by the Android builder are Rust 1.99.1; the repository selects Rust 1.94.0 for rustup builds, but that exact compiler remains untested. Dependencies are locked in `rust/Cargo.lock`. Subsequent wireless PICO validation is recorded below and in the [device report](pico-device-validation-2026-11-03.md).

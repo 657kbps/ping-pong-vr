@@ -1,8 +1,7 @@
 extends Node
 
-# Physics / feel suite driven by the real Godot RigidBody3D + Jolt solver.
-# No custom ball integration and no custom collision sweeps: every measurement
-# below comes from the engine's actual contacts, restitution and friction.
+# Physics / feel suite driven by the Rust ball kernel. Ball state is stepped by
+# `RustBallKernel`; Jolt still hosts paddle bodies and controller tracking.
 
 var _checks := 0
 var _failures := 0
@@ -26,7 +25,6 @@ func _ready() -> void:
 	await _test_paddle(true)
 	await _test_spin_curve()
 	await _test_shell_contact()
-	_test_table_contact_boundaries()
 	await _test_table_edges()
 	await _test_table_edge_rules()
 	await _test_floor_rest()
@@ -293,26 +291,6 @@ func _test_shell_contact() -> void:
 					after_energy <= before_energy * 1.02)
 		ball.queue_free()
 		await get_tree().process_frame
-
-
-func _test_table_contact_boundaries() -> void:
-	var upper_rim := Vector3(-0.7, GameConstants.TABLE_TOP - 0.0004,
-			GameConstants.TABLE_HALF_WIDTH)
-	var shallow_normal := Vector3(0.0, 0.02, 1.0).normalized()
-	_check("shallow upward rim is a playing-surface touch",
-			PingPongBall._is_table_top_contact(upper_rim, shallow_normal))
-	_check("vertical side inside the top tolerance is invalid",
-			not PingPongBall._is_table_top_contact(upper_rim, Vector3.BACK))
-	_check("missing contact normal cannot establish a legal touch",
-			not PingPongBall._is_table_top_contact(upper_rim, Vector3.ZERO))
-	_check("downward normal cannot establish a legal touch",
-			not PingPongBall._is_table_top_contact(upper_rim, Vector3.DOWN))
-	_check("positive normal below the thin top band is invalid",
-			not PingPongBall._is_table_top_contact(upper_rim - Vector3.UP * 0.001,
-					shallow_normal))
-	_check("positive normal outside the actual table is invalid",
-			not PingPongBall._is_table_top_contact(upper_rim + Vector3.BACK * 0.002,
-					shallow_normal))
 
 
 func _test_table_edges() -> void:

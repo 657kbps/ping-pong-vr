@@ -96,7 +96,7 @@ static func _initialize() -> void:
 		"engine_version": Engine.get_version_info().get("string", "unknown"),
 		"platform": OS.get_name(), "process_id": OS.get_process_id(),
 		"native_available": NativePhysics.available(),
-		"ball_backend": NativePhysics.ball_backend() if NativePhysics.available() else "gdscript",
+		"ball_backend": "rust",
 		"profile_id": NativePhysics.value("profile_id", "default"),
 	}, _last_flush_us)
 	_write_buffer()

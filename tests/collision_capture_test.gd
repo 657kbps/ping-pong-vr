@@ -22,8 +22,6 @@ func _run() -> void:
 	if not NativePhysics.available():
 		quit(1)
 		return
-	var previous := OS.get_environment("PINGPONG_BALL_BACKEND")
-	OS.set_environment("PINGPONG_BALL_BACKEND", "native")
 	var paddle := Paddle.new()
 	paddle.controlled_by = "human"
 	root.add_child(paddle)
@@ -75,5 +73,4 @@ func _run() -> void:
 	print("COLLISION CAPTURE TEST RESULT: %d checks, %d failures" % [_checks, _failures])
 	ball.free()
 	paddle.free()
-	OS.set_environment("PINGPONG_BALL_BACKEND", previous)
 	quit(1 if _failures else 0)

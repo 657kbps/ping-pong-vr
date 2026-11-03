@@ -43,7 +43,7 @@
 
 ```sh
 python3 scripts/build_native_physics.py linux --test
-python3 tests/run_tests.py --backend all --suite native_soft_net_test --suite soft_net_test --suite net_contact_test --suite net_render_test
+python3 tests/run_tests.py --suite native_soft_net_test --suite soft_net_test --suite net_contact_test --suite net_render_test
 CARGO_HOME="$PWD/.cargo-cache" cargo bench --locked --manifest-path rust/Cargo.toml -p pingpong_core --bench physics -- soft_net --sample-size 20 --measurement-time 2
 ```
 

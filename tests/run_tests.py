@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform Godot regression runner with native/fallback coverage."""
+"""Cross-platform Godot regression runner for the Rust physics backend."""
 import argparse
 import os
 from pathlib import Path
@@ -33,7 +33,6 @@ SUITES = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", default="godot")
-    parser.add_argument("--backend", choices=["native", "gdscript", "all"], default="all")
     parser.add_argument("--fps", type=int, nargs="+", default=[90])
     parser.add_argument("--suite", choices=SUITES, action="append")
     options = parser.parse_args()
@@ -42,48 +41,37 @@ def main():
     env = os.environ.copy()
     env.setdefault("XDG_CONFIG_HOME", str(ROOT / ".godot_localappdata"))
     env.setdefault("XDG_DATA_HOME", str(ROOT / ".godot_appdata"))
-    backends = ["native", "gdscript"] if options.backend == "all" else [options.backend]
     failures = []
-    for backend in backends:
-        env["PINGPONG_PHYSICS"] = backend
-        for fps in options.fps:
-            suites = options.suite or list(SUITES)
-            # Requiring native registration prevents a missing .so from silently
-            # turning a native validation into a GDScript-only passing run.
-            if backend == "native":
-                suites = ["native_physics_test", *(suite for suite in suites if suite != "native_physics_test")]
-            for suite in suites:
-                if backend == "gdscript" and suite in ("native_physics_test", "native_ball_test", "collision_capture_test"):
-                    continue
-                extension, result = SUITES[suite]
-                command = [options.godot, "--headless", "--xr-mode", "off", "--debug", "--path", str(ROOT),
-                           "--fixed-fps", str(fps), "--script" if extension == "gd" else "--scene",
-                           f"res://tests/{suite}.{extension}", "--", "--no-debug-log"]
-                ball_mode = env.get("PINGPONG_BALL_BACKEND", "native")
-                stage = f"-{ball_mode}" if backend == "native" and ball_mode in ("flight", "jolt") else ""
-                name = f"{suite}-{backend}-{fps}{stage}"
-                print(f"Running {name}", flush=True)
-                try:
-                    # Merge in the child process so warnings keep their position
-                    # relative to assertions instead of appearing after all stdout.
-                    run = subprocess.run(command, cwd=ROOT, env=env, text=True,
-                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=55)
-                    text = run.stdout
-                    (output / f"{name}.log").write_text(text)
-                    errors = re.search(r"SCRIPT ERROR|Parse Error|Compile Error|FAIL:|WARNING:", text)
-                    other_errors = [line for line in text.splitlines() if line.startswith("ERROR:")
-                                    and "Failed to read the root certificate store" not in line]
-                    matched = re.search(re.escape(result) + r": ([1-9][0-9]*) checks, 0 failures", text)
-                    if run.returncode or errors or other_errors or not matched:
-                        failures.append(name)
-                        print(text, flush=True)
-                    else:
-                        print(f"PASS {name}: {matched.group(1)} checks", flush=True)
-                except subprocess.TimeoutExpired as error:
+    for fps in options.fps:
+        suites = options.suite or list(SUITES)
+        # Native registration is mandatory and always runs first.
+        suites = ["native_physics_test", *(suite for suite in suites if suite != "native_physics_test")]
+        for suite in suites:
+            extension, result = SUITES[suite]
+            command = [options.godot, "--headless", "--xr-mode", "off", "--debug", "--path", str(ROOT),
+                       "--fixed-fps", str(fps), "--script" if extension == "gd" else "--scene",
+                       f"res://tests/{suite}.{extension}", "--", "--no-debug-log"]
+            name = f"{suite}-native-{fps}"
+            print(f"Running {name}", flush=True)
+            try:
+                run = subprocess.run(command, cwd=ROOT, env=env, text=True,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=55)
+                text = run.stdout
+                (output / f"{name}.log").write_text(text)
+                errors = re.search(r"SCRIPT ERROR|Parse Error|Compile Error|FAIL:|WARNING:", text)
+                other_errors = [line for line in text.splitlines() if line.startswith("ERROR:")
+                                and "Failed to read the root certificate store" not in line]
+                matched = re.search(re.escape(result) + r": ([1-9][0-9]*) checks, 0 failures", text)
+                if run.returncode or errors or other_errors or not matched:
                     failures.append(name)
-                    text = str(error.stdout or "") + str(error.stderr or "")
-                    (output / f"{name}.log").write_text(text)
-                    print(f"FAIL {name}: exceeded 55 seconds", flush=True)
+                    print(text, flush=True)
+                else:
+                    print(f"PASS {name}: {matched.group(1)} checks", flush=True)
+            except subprocess.TimeoutExpired as error:
+                failures.append(name)
+                text = str(error.stdout or "") + str(error.stderr or "")
+                (output / f"{name}.log").write_text(text)
+                print(f"FAIL {name}: exceeded 55 seconds", flush=True)
     print("Failed suites: " + ", ".join(failures) if failures else "All Godot suites passed.")
     return int(bool(failures))
 

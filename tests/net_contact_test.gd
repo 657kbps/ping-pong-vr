@@ -12,18 +12,16 @@ func _check(ok: bool, message: String) -> void:
 		_failures += 1
 		printerr("FAIL: ", message)
 
-func _fixture(native: bool) -> SoftNet:
+func _fixture() -> SoftNet:
 	var net := SoftNet.new()
 	net._build_particle_grid()
 	net._paddles = [null]
-	if not native:
-		net._native_net = null
 	return net
 
-func _exercise(native: bool) -> void:
-	var label := "rust" if native else "gdscript"
+func _exercise() -> void:
+	var label := "rust"
 	for side in [-1.0, 1.0]:
-		var net := _fixture(native)
+		var net := _fixture()
 		var incoming := Vector3(-side * 10.0, 0.0, 0.0)
 		# The old 16-point nearest sample was on the outgoing side here, so
 		# fallback rejected an approaching sphere as a separating contact.
@@ -34,21 +32,17 @@ func _exercise(native: bool) -> void:
 		_check(crossing.velocity.x * side >= 0.0 and absf(crossing.velocity.x) < 0.1,
 				label + ": asymmetric sweep applies existing dead-net impulse")
 		net._build_particle_grid()
-		if not native:
-			net._native_net = null
 		var top := SoftNet.NET_BOTTOM + SoftNet.NET_HEIGHT
 		var end := Vector3(-side * 0.014, top + 0.023, 0.13)
 		var graze := net.resolve_native_ball(Vector3(side * 0.04, top + 0.023, 0.13), end, incoming, Vector3.ZERO)
 		_check(graze.touched and graze.position == end and graze.velocity == incoming,
 				label + ": deliberate 6mm scoring margin leaves 23mm-high graze flight unchanged")
 		net._build_particle_grid()
-		if not native:
-			net._native_net = null
 		var miss := net.resolve_native_ball(Vector3(side * 0.04, top + 0.028, 0.13),
 				Vector3(-side * 0.014, top + 0.028, 0.13), incoming, Vector3.ZERO)
 		_check(not miss.touched, label + ": outside scoring margin is a true clear miss")
 		net.free()
-	var tape_net := _fixture(native)
+	var tape_net := _fixture()
 	var tape_height := SoftNet.NET_BOTTOM + SoftNet.NET_HEIGHT
 	var tape := tape_net.resolve_native_ball(Vector3(0, tape_height + 0.03, 0.13), Vector3(0, tape_height - 0.03, 0.13),
 			Vector3(2, -42, 0), Vector3.ZERO)
@@ -61,7 +55,7 @@ func _exercise(native: bool) -> void:
 	var matrix: Array[Dictionary] = []
 	for speed in [0.5, 2.0, 7.0, 15.0, 28.0, 42.0]:
 		for side in [-1.0, 1.0]:
-			var net := _fixture(native)
+			var net := _fixture()
 			var position := Vector3(side * 0.15, 0.84, 0.13)
 			var velocity := Vector3(-side * speed, 0, 0)
 			var passed := false
@@ -94,10 +88,8 @@ func _exercise(native: bool) -> void:
 	print("NET_CONTACT_MATRIX ", label, " ", JSON.stringify(matrix))
 
 func _run() -> void:
-	_exercise(false)
-	if NativePhysics.enabled():
-		_check(NativePhysics.available(), "native mode requires extension")
-		if NativePhysics.available():
-			_exercise(true)
+	_check(NativePhysics.available(), "native mode requires extension")
+	if NativePhysics.available():
+		_exercise()
 	print("NET CONTACT TEST RESULT: %d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures else 0)

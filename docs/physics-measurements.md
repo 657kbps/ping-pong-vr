@@ -7,7 +7,7 @@
 | 项目 | 值 |
 | --- | --- |
 | 默认 profile | `res://physics_profiles/measured-v1.json` |
-| 旧版基线 | `res://physics_profiles/default-v1.json`，只保留给校准工具和回退对照 |
+| 旧版基线 | `res://physics_profiles/default-v1.json`，只保留给校准工具和旧版对照 |
 | 空气动力 | Sony AI `CD(Re, Sp)` + `CM(v, abs(omega))` 二维表 |
 | 球台恢复系数 | 随法向撞击速度变化的分段曲线 |
 | 胶皮恢复系数 | `e = e0 + slope * abs(vn)` 线性模型 |
@@ -24,7 +24,7 @@
   - `C_M` 的加速度系数 `= ρ * V / m = 0.01520376`
 - 表内数值原样保存在 `measured-v1.json` 的 `aero_tables` 中，不在脚本里重复硬编码。
 
-`drag_speed_values` 仍保留为无旋一维回退曲线（约等于 Sony 表在 `Sp=0` 的 `k`），供旧 profile / 调试工具使用；存在 `aero_tables` 时运行时优先使用二维表。
+`drag_speed_values` 仍保留为无旋一维参考曲线（约等于 Sony 表在 `Sp=0` 的 `k`），供旧 profile / 调试工具使用；存在 `aero_tables` 时运行时使用二维表。
 
 ## 3. 球台碰撞
 
@@ -53,7 +53,29 @@ Sony AI 的球拍接触参数给出法向自旋保持系数 `es=0.805`，已作�
 
 2002 年 ISBS 实测 40 mm 球飞行 1.8 m 后转速下降约 3.5%。取约 15 m/s 的平均速度，飞行时间约 0.12 s，指数模型 `exp(-λt)` 反推 `λ≈0.30 s^-1`。旧值 `0.12` 只能解释约 1.4% 的损失，已替换。
 
-## 6. 桌面性能对照
+## 6. 与真实数据的拟合度检查
+
+当前不是“训练集/留出集都已完成”的最终标定，而是第一版测量锚定参数。已做的离线核对如下（脚本直接读取 `reference_data/table_tennis/`）：
+
+| 项目 | 数据 | 指标 | 结果 |
+| --- | --- | --- | --- |
+| 胶皮法向 COR | tt_rackets 原始 CSV，R04(SOFT) | RMSE / MAE / bias | 0.028 / 0.020 / +0.001 |
+| 胶皮法向 COR | tt_rackets 原始 CSV，R01(HARD) | RMSE / MAE / bias | 0.026 / 0.020 / -0.001 |
+| 胶皮法向 COR | 对比旧指数模型（同两组） | RMSE | 0.066–0.070；新线性模型提升约 57–62% |
+| 台面恢复系数 | TT3D 976 次反弹（0.4–3.2 m/s） | RMSE / MAE / bias | 0.062 / 0.048 / -0.001 |
+| 台面恢复系数 | 对比常数 0.915 | RMSE | 0.0624；低速度段几乎无差异，曲线主要价值在高速段外推 |
+| 零旋飞行轨迹 | AIMY 480 条等轮速发射轨迹，200 Hz | 位置 RMSE 中位数 / p90 | 9.3 mm / 35.7 mm（旧一维阻力为 7.2 mm / 35.6 mm） |
+| 1.8 m 飞行 | 2002 ISBS 参考 | 速度损失 / 转速损失 | 20 m/s 时约 19.7% / 3.0%；参考约 29% / 3.5% |
+
+结论：
+
+- **胶皮 COR 的拟合改善最大**，线性模型基本消除了旧模型系统性高估约 0.05 的偏差。
+- **台面低速度段拟合已接近数据本身的离散度**；但 TT3D 没有高速段样本，10–30 m/s 曲线只是 PMC 回归先验，尚未独立验证。
+- **当前 Sony AI 二维气动表在 2–6 m/s 零旋发射机上反而比旧一维曲线差约 2 mm 中位 RMSE**。Sony 论文也说明低速 `CD` 估计方差大、对轨迹影响小；这说明下一步应把 AIMY 低速数据加入阻力拟合，而不是盲信 Sony 低速行。
+- **速度衰减仍偏小**：1.8 m 实测约 29%，当前模型约 20%。这比“台面/胶皮参数”更可能是端到端落点误差来源，下一轮应优先重新拟合阻力或检查 2002 数据的初始速度定义。
+
+## 7. 桌面性能对照
+
 
 同一台机器、同一 Godot 4.7.2 headless、`tests/native_performance_probe.gd`、180 Hz 配置下，仅切换 profile：
 
@@ -65,7 +87,7 @@ Sony AI 的球拍接触参数给出法向自旋保持系数 `es=0.805`，已作�
 
 二维表只影响飞行/预测；桌面 headless 的 3.2 ms 不代表头显持续帧率，PICO 上仍需用 `performance_probe.gd` 和正式场景复测。该开销来自每次子步的 `CD(Re, Sp)` / `CM(v, ω)` 插值，未引入堆分配。
 
-## 7. 验证入口
+## 8. 验证入口
 
 ```sh
 # profile 结构与耦合约束
@@ -76,11 +98,11 @@ cargo run --locked --manifest-path rust/Cargo.toml -p pingpong-calibrate -- \
 CARGO_HOME="$PWD/.cargo-cache" cargo test --locked --manifest-path rust/Cargo.toml -p pingpong_core
 
 # Godot 数值回归
-XDG_DATA_HOME="$PWD/.godot_appdata" python3 tests/run_tests.py --backend all \
+XDG_DATA_HOME="$PWD/.godot_appdata" python3 tests/run_tests.py \
   --suite physics_test --suite native_physics_test
 ```
 
-## 8. 局限
+## 9. 局限
 
 - Sony AI 的 `CD/CM` 来自职业比赛拟合，器材为 Nittaku Nexcel 40+、SAN-EI 球台、 Butterfly Dignics05 + VICTAS 底板；换球/胶皮后仍需重新标定。
 - TT3D 是业余选手的 200 Hz 三维跟踪，台面反弹样本只覆盖约 0.8–3.2 m/s，不能单独约束高速段。

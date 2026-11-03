@@ -50,6 +50,10 @@ func _ready() -> void:
 		push_error("OpenXR is required. Start your headset runtime before launching Ping Pong VR.")
 		get_tree().quit(1)
 		return
+	if not NativePhysics.require_runtime():
+		push_error("Rust physics GDExtension is required; rebuild addons/pingpong_physics.")
+		get_tree().quit(1)
+		return
 	_build_world()
 	_connect_signals()
 	if test_mode:
@@ -62,9 +66,8 @@ func _ready() -> void:
 		" / TEST RANGE" if test_mode else "",
 		_ai.get_difficulty_name() if _ai != null else "LAB"
 	])
-	var native_active := NativePhysics.available()
-	print("PHYSICS_BACKEND ", JSON.stringify({"native_available": native_active,
-		"ball_backend": NativePhysics.ball_backend() if native_active else "gdscript",
+	print("PHYSICS_BACKEND ", JSON.stringify({"native_available": NativePhysics.available(),
+		"ball_backend": "rust",
 		"profile_id": NativePhysics.value("profile_id", "default")}))
 	if not _performance_config.is_empty():
 		var probe := preload("res://scripts/performance_probe.gd").new()

@@ -110,7 +110,7 @@ func _run() -> void:
 			if old_data == after_net._last_displacement_data:
 				duplicate_uploads += 1
 	print("CPU_TEXTURE_UPLOADS ", JSON.stringify({"render_frames": 600, "identical_uploads_skipped": duplicate_uploads, "current_uploads": 600 - duplicate_uploads, "physics_steps": 1200}))
-	print("CPU_GRID ", JSON.stringify({"particles": after_net._positions.size(), "constraints": after_net._constraint_a.size(), "iterations": SoftNet.SOLVER_ITERATIONS, "physics_hz": original_rate}))
+	print("CPU_GRID ", JSON.stringify({"particles": after_net._positions.size(), "constraints": 0, "iterations": "rust", "physics_hz": original_rate}))
 	var before_ai = reference_ai.new()
 	var after_ai := AIPlayer.new()
 	var before_paddle := Paddle.new()

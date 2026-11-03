@@ -1,7 +1,7 @@
 extends SceneTree
 
 # Run: godot --headless --path . --script tests/native_physics_test.gd
-# This suite fails when native registration is missing; it never silently tests fallback.
+# This suite fails when native registration is missing; Rust is the only backend.
 var _checks := 0
 var _failures := 0
 
@@ -83,14 +83,6 @@ func _run() -> void:
 	_check("serve RNG remains deterministic in GDScript", serve_a["velocity"] == serve_b["velocity"])
 
 	_test_facade_profile_loading(original)
-	var saved_backend := OS.get_environment("PINGPONG_PHYSICS")
-	OS.set_environment("PINGPONG_PHYSICS", "gdscript")
-	_check("explicit backend disables native facade", not NativePhysics.available())
-	var fallback_acc := GameConstants.air_acceleration(Vector3(6, 0, 0), Vector3.ZERO)
-	_check("GDScript contact fallback matches default", fallback_acc.distance_to(acceleration) < 0.00001)
-	var fallback_serve := Trajectory.find_serve(origin, Vector3.ZERO)
-	_check("GDScript trajectory fallback still legal", bool(fallback_serve["valid"]))
-	OS.set_environment("PINGPONG_PHYSICS", saved_backend)
 	print("NATIVE PHYSICS TEST RESULT: %d checks, %d failures" % [_checks, _failures])
 	quit(1 if _failures else 0)
 
@@ -105,11 +97,8 @@ func _test_facade_profile_loading(original: String) -> void:
 	file.close()
 	_check("facade accepts user profile with optional curves", NativePhysics.load_profile(path))
 	_check("facade native profile synchronized", str(NativePhysics.kernel().profile_id()) == "facade-test")
-	var backend := OS.get_environment("PINGPONG_PHYSICS")
-	OS.set_environment("PINGPONG_PHYSICS", "gdscript")
 	var curve_bounce := GameConstants.table_bounce(Vector3(0, -5, 0), Vector3.ZERO)
-	_check("fallback uses selected table curve", absf((curve_bounce["velocity"] as Vector3).y - 4.25) < 0.00001)
-	OS.set_environment("PINGPONG_PHYSICS", backend)
+	_check("facade uses selected table curve", absf((curve_bounce["velocity"] as Vector3).y - 4.25) < 0.00001)
 	file = FileAccess.open(path, FileAccess.WRITE)
 	file.store_string(original)
 	file.close()

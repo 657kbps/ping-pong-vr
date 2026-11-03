@@ -4,7 +4,7 @@
 
 Ping Pong VR 是一个基于 **Godot 4.7.2** 的 VR 乒乓球游戏，使用 **OpenXR** 驱动头显与双控制器，支持玩家对战 AI、比赛计分、左右手选择和训练场。
 
-- 物理使用 **Jolt Physics**，固定 **180 Hz**；球、球拍与软网另有 Rust 原生实现，默认优先使用 GDExtension，同时保留 GDScript 回退。
+- 物理固定 **180 Hz**；球、球拍与软网由 **Rust GDExtension** 统一实现，Jolt 只承担球拍刚体/控制器跟踪。项目不再保留 GDScript 物理回退，缺少原生库时必须构建失败或启动报错。
 - 渲染面向移动端 XR：静态球馆使用 Blender Cycles 离线光照图集、运行时静态合批和保守背面剔除；动态球、球拍使用轻量接触阴影。
 - 目标显示刷新率为 **90 Hz**（约 11.11 ms/帧），但“请求 90 Hz”不等于已在头显上稳定达到 90 FPS。
 - `scenes/main.tscn` 是主场景；球、球拍、玩家手和计分 UI 由运行时代码生成。`scenes/arena.tscn` 是已序列化的静态球馆。
@@ -40,7 +40,7 @@ ping-pong-vr/
 | `scripts/game_constants.gd` | 共享尺寸、物理、胶皮与比赛常量 |
 | `scripts/match_controller.gd` | 发球、计分、局分和胜负规则 |
 | `scripts/room_builder.gd` / `scripts/soft_net.gd` | 静态球馆组装与可变形球网 |
-| `scripts/native_physics.gd` / `rust/` | 原生物理后端、GDScript 回退与参数 profile |
+| `scripts/native_physics.gd` / `rust/` | 唯一的 Rust 物理后端与参数 profile |
 | `scripts/cycles_static_batching.gd` | 启动时生成静态光照合批 |
 | `scripts/static_lighting_optimizer.gd` / `scripts/static_mesh_culling.gd` | 静态/动态受光分层与保守背面剔除 |
 
@@ -59,15 +59,15 @@ godot --path .
 python3 scripts/build_native_physics.py linux --test
 
 # 跨平台 Godot 回归入口（推荐）
-python3 tests/run_tests.py --backend all
-python3 tests/run_tests.py --backend native --fps 72 90 120
-python3 tests/run_tests.py --backend gdscript --suite physics_test --suite ai_test
+python3 tests/run_tests.py
+python3 tests/run_tests.py --fps 72 90 120
+python3 tests/run_tests.py --suite physics_test --suite ai_test
 
 # Rust 单元/属性测试
 CARGO_HOME="$PWD/.cargo-cache" cargo test --locked --manifest-path rust/Cargo.toml --workspace
 ```
 
-Windows 原生构建使用 `py -3 scripts/build_native_physics.py windows --arch x86_64 --test`；Android/PICO 构建见 [docs/apk-build.md](docs/apk-build.md)。原生测试必须先有可加载的扩展；测试入口会先验证三个原生类注册成功，避免缺少动态库时静默回退成“假通过”。
+Windows 原生构建使用 `py -3 scripts/build_native_physics.py windows --arch x86_64 --test`；Android/PICO 构建见 [docs/apk-build.md](docs/apk-build.md)。原生测试必须先有可加载的扩展；测试入口会先验证三个原生类注册成功，缺少动态库时直接失败，不再静默回退。
 
 ## 开发约定
 
@@ -75,7 +75,7 @@ Windows 原生构建使用 `py -3 scripts/build_native_physics.py windows --arch
 - 保留 Godot 的 `.gd.uid`、`.gdshader.uid` 与资源 `.import` 文件；它们是稳定标识和导入参数。不要手工修改 `.godot/` 缓存。
 - `scenes/arena.tscn` 由 `tools/bake_arena.gd` / `RoomBuilder` 生成，重新生成会覆盖人工调整；修改静态球馆前先确认场景来源和现有改动。
 - 物理尺寸、速度、胶皮与比赛规则常量集中在 `game_constants.gd`；可调物理参数优先进入 `physics_profiles/` 的 schema v1 JSON，不要在多个脚本里复制魔法数字。
-- 原生物理是默认路径，但 GDScript 回退必须保持可用。修改 `rust/` 或 `native_physics.gd` 时同时验证 `--backend native` 和 `--backend gdscript`；需要分阶段对照时可用 `PINGPONG_PHYSICS=gdscript`、`PINGPONG_BALL_BACKEND=flight|jolt`。
+- Rust 原生物理是唯一物理路径，不保留 GDScript 回退。修改 `rust/` 或 `native_physics.gd` 后运行完整原生回归；缺失 `PingPongPhysics`、`RustBallKernel` 或 `RustSoftNet` 时 `NativePhysics.require_runtime()` 必须阻止游戏启动。
 - 修改玩法、构建流程或性能基线时同步更新对应 `docs/` 文档；用户可见文本保持项目现有的中文风格。
 - 不要提交密钥、签名文件、APK、日志、测试输出或其他本地生成物。
 
@@ -106,8 +106,8 @@ Windows 原生构建使用 `py -3 scripts/build_native_physics.py windows --arch
 | 修改内容 | 最低验证 |
 | --- | --- |
 | 纯文档 | 核对命令、路径、链接与配置一致性 |
-| 普通 GDScript / 场景 | `python3 tests/run_tests.py --backend gdscript` |
-| 原生物理 / `rust/` | 构建扩展 + `cargo test` + `python3 tests/run_tests.py --backend native`（必要时 `--backend all`） |
+| 普通 GDScript / 场景 | `python3 tests/run_tests.py` |
+| 原生物理 / `rust/` | 构建扩展 + `cargo test` + `python3 tests/run_tests.py`（并跑 72/90/120 FPS 调度） |
 | 物理、球拍、AI、球网 | `physics_test`、`hit_lab`、`ai_test`、`soft_net_test`、`net_contact_test` |
 | 渲染、材质、合批、光照 | `cycles_batching_test`、`dynamic_lighting_test`、`net_render_test`、`material_test` |
 | 性能相关 | 上述相关套件 + 72/90/120 FPS 调度验证 + 设备或基准数据 |

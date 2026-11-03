@@ -13,7 +13,7 @@ The Android performance configuration maps these keys before constructing the wo
 }
 ```
 
-These select `physics/telemetry/enabled` and `physics/telemetry/collision_capture`. The [interactive fixture](../tests/fixtures/performance/pico-collision-capture.json) preserves normal gameplay and camera control. On Android, JSONL is written to `/sdcard/Android/data/com.miragevr.tt/files/physics_telemetry`, readable over ADB; the normal desktop destination is `user://physics_telemetry`. Verify the `PHYSICS_BACKEND` startup record reports `native_available=true` and `ball_backend=native`. The detailed collision trace currently covers the native ball backend.
+These select `physics/telemetry/enabled` and `physics/telemetry/collision_capture`. The [interactive fixture](../tests/fixtures/performance/pico-collision-capture.json) preserves normal gameplay and camera control. On Android, JSONL is written to `/sdcard/Android/data/com.miragevr.tt/files/physics_telemetry`, readable over ADB; the normal desktop destination is `user://physics_telemetry`. Verify the `PHYSICS_BACKEND` startup record reports `native_available=true` and `ball_backend=rust`. The detailed collision trace currently covers the native ball backend.
 
 ```bash
 python3 tools/run_pico_performance.py --serial 192.168.1.244:5555 \

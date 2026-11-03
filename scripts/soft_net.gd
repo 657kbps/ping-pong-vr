@@ -12,21 +12,7 @@ const COLUMNS := 20
 const ROWS := 6
 
 const NET_MASS := 0.024
-const GRAVITY_SCALE := 0.22
-const DAMPING := 4.5
-const MAX_PARTICLE_SPEED := 14.0
 const MAX_DISPLACEMENT := 0.17
-const SOLVER_ITERATIONS := 0
-const BOW_OMEGA := 22.0
-const BOW_RADIUS := 0.36
-var _bow_depth := 0.0
-var _bow_speed := 0.0
-var _bow_center := 0.0
-var _bow_weights := PackedFloat64Array()
-var _modal_import_dirty := false
-var _fallback_debug_access := false
-var _debug_modal_positions := PackedVector3Array()
-var _debug_modal_velocities := PackedVector3Array()
 # Sleep only after sub-nanometre motion has remained quiet for 0.75 seconds.
 # Contacts continue to be checked at the full physics cadence while sleeping.
 const SLEEP_MAX_STEP := 1.0e-9
@@ -49,16 +35,9 @@ var _net_cull_safe := PackedByteArray()
 var _render_vertex_lighting := true
 var _render_guarded_culling := true
 
-# Contact model: a table-tennis net is deliberately dead.  It absorbs most of
-# the normal energy instead of trampolining the ball back onto the table.
-const BALL_RESTITUTION := 0.16
-const BALL_FRICTION := 0.30
-const NET_PATCH_MASS := 0.018
 const CONTACT_COOLDOWN_MS := 90
 const DISPLACEMENT_TEXTURE_RANGE := MAX_DISPLACEMENT
-
 const PADDLE_CONTACT_RADIUS := 0.082
-const PADDLE_PUSH_GAIN := 0.45
 
 const NET_DEFORMATION_MESH := preload("res://scripts/net_deformation_mesh.gd")
 const NET_SOURCE_CULLING := preload("res://scripts/static_mesh_culling.gd")
@@ -107,6 +86,7 @@ var _script_previous := PackedVector3Array()
 var _script_velocities := PackedVector3Array()
 var _script_rest_positions := PackedVector3Array()
 var _script_inverse_mass := PackedFloat32Array()
+@warning_ignore("unused_private_class_variable")
 var _positions: PackedVector3Array:
 	get:
 		_enable_debug_mirror()
@@ -114,7 +94,7 @@ var _positions: PackedVector3Array:
 	set(value):
 		_enable_debug_mirror()
 		_script_positions = value
-		_modal_import_dirty = true
+@warning_ignore("unused_private_class_variable")
 var _previous: PackedVector3Array:
 	get:
 		_enable_debug_mirror()
@@ -122,6 +102,7 @@ var _previous: PackedVector3Array:
 	set(value):
 		_enable_debug_mirror()
 		_script_previous = value
+@warning_ignore("unused_private_class_variable")
 var _velocities: PackedVector3Array:
 	get:
 		_enable_debug_mirror()
@@ -129,7 +110,7 @@ var _velocities: PackedVector3Array:
 	set(value):
 		_enable_debug_mirror()
 		_script_velocities = value
-		_modal_import_dirty = true
+@warning_ignore("unused_private_class_variable")
 var _rest_positions: PackedVector3Array:
 	get:
 		_enable_debug_mirror()
@@ -137,7 +118,7 @@ var _rest_positions: PackedVector3Array:
 	set(value):
 		_enable_debug_mirror()
 		_script_rest_positions = value
-		_modal_import_dirty = true
+@warning_ignore("unused_private_class_variable")
 var _inverse_mass: PackedFloat32Array:
 	get:
 		_enable_debug_mirror()
@@ -145,18 +126,6 @@ var _inverse_mass: PackedFloat32Array:
 	set(value):
 		_enable_debug_mirror()
 		_script_inverse_mass = value
-		_modal_import_dirty = true
-
-var _constraint_a := PackedInt32Array()
-var _constraint_b := PackedInt32Array()
-var _constraint_rest := PackedFloat32Array()
-var _constraint_stiffness := PackedFloat32Array()
-# Masses and boundary membership are fixed after grid construction. Keep the
-# shares at float64 precision, matching the original per-step divisions.
-var _constraint_first_share := PackedFloat64Array()
-var _constraint_second_share := PackedFloat64Array()
-var _active_constraints := PackedInt32Array()
-var _boundary_indices := PackedInt32Array()
 
 var _displacement_image: Image
 var _displacement_texture: ImageTexture
@@ -164,7 +133,6 @@ var _last_displacement_data := PackedByteArray()
 var _net_materials: Array[ShaderMaterial] = []
 var _net_meshes: Array[MeshInstance3D] = []
 var _paddles: Array = []
-var _last_ball_position: Dictionary = {}
 var _last_net_hit_frame: Dictionary = {}
 var _contact_samples := 0
 var _contact_events := 0
@@ -176,8 +144,8 @@ var _visual_triangle_count := 0
 # A coarse diagnostic read; never enables the compatibility particle mirror.
 # Telemetry calls this only for accepted contact episodes (90ms cooldown).
 func diagnostic_snapshot() -> Dictionary:
-	var positions: PackedVector3Array = _native_net.positions() if _native_net != null else _script_positions
-	var rest: PackedVector3Array = _native_net.rest_positions() if _native_net != null else _script_rest_positions
+	var positions: PackedVector3Array = _native_net.positions()
+	var rest: PackedVector3Array = _native_net.rest_positions()
 	var max_displacement := 0.0
 	var max_depth := 0.0
 	for i in range(positions.size()):
@@ -187,7 +155,7 @@ func diagnostic_snapshot() -> Dictionary:
 	var texture_depth := 0.0
 	for i in range(0, _last_displacement_data.size(), 4):
 		texture_depth = maxf(texture_depth, absf((float(_last_displacement_data[i]) / 255.0 - 0.5) * 2.0 * DISPLACEMENT_TEXTURE_RANGE))
-	return {"backend": "rust" if _native_net != null else "gdscript", "sleeping": _sleeping,
+	return {"backend": "rust", "sleeping": _sleeping,
 		"contact_samples": _contact_samples, "contact_events": _contact_events,
 		"max_particle_displacement_m": max_displacement, "max_particle_depth_m": max_depth,
 		"uploaded_texture_depth_m": texture_depth, "texture_dirty": _visual_dirty,
@@ -204,23 +172,20 @@ func _ready() -> void:
 
 
 func _enable_debug_mirror() -> void:
-	if _native_net == null and not _fallback_debug_access:
-		_fallback_debug_access = true
-		_debug_modal_positions = _script_positions.duplicate()
-		_debug_modal_velocities = _script_velocities.duplicate()
-	if _native_net != null and not _debug_arrays:
+	assert(_native_net != null, "RustSoftNet is required; the GDScript net solver has been removed.")
+	if not _debug_arrays:
 		_debug_arrays = true
 		_sync_debug_from_native()
 
 
 func _sync_debug_to_native() -> void:
-	if _native_net != null and _debug_arrays:
+	if _debug_arrays:
 		_native_net.import_state(_script_positions, _script_previous, _script_velocities,
 				_script_rest_positions, _script_inverse_mass)
 
 
 func _sync_debug_from_native() -> void:
-	if _native_net == null or not _debug_arrays:
+	if not _debug_arrays:
 		return
 	_script_positions = _native_net.positions()
 	_script_previous = _native_net.previous()
@@ -232,9 +197,8 @@ func _sync_debug_from_native() -> void:
 # The ball bridge borrows this core directly for every <=1ms substep. No arrays
 # or per-substep dictionaries cross GDScript in that integration path.
 func native_solver() -> Variant:
-	if _native_net != null:
-		_sync_debug_to_native()
-		_native_net.set_support_transform(_support_transform())
+	_sync_debug_to_native()
+	_native_net.set_support_transform(_support_transform())
 	return _native_net
 
 
@@ -278,88 +242,16 @@ func _physics_process(_delta: float) -> void:
 				or _sleep_transform != _support_transform() or _sleep_rest_positions != _script_rest_positions:
 			wake()
 		else:
-			# Paddle overlap and swept-ball handling stay active even while the
-			# constraint solver is asleep. A contact wakes before applying force.
 			_handle_paddle_contacts()
 			return
 	_visual_dirty = true
 	var step := 1.0 / float(Engine.physics_ticks_per_second)
-	if _native_net != null:
-		_sync_debug_to_native()
-		_native_net.set_support_transform(_support_transform())
-		var native_metrics: Vector2 = _native_net.step(step)
-		_sync_debug_from_native()
-		_handle_paddle_contacts()
-		_update_sleep_state(step, native_metrics.x, native_metrics.y)
-		return
-	_sync_modal_from_arrays()
-	var old := _bow_depth
-	var c := _bow_speed + BOW_OMEGA * old
-	var decay := exp(-BOW_OMEGA * step)
-	_bow_depth = clampf((old + c * step) * decay, -MAX_DISPLACEMENT, MAX_DISPLACEMENT)
-	_bow_speed = (_bow_speed - BOW_OMEGA * c * step) * decay
-	if _bow_depth * old < 0.0 or (absf(_bow_depth) < 0.000001 and absf(_bow_speed) < 0.00005):
-		_bow_depth = 0.0
-		_bow_speed = 0.0
-	var metrics := _publish_bow(step)
+	_sync_debug_to_native()
+	_native_net.set_support_transform(_support_transform())
+	var native_metrics: Vector2 = _native_net.step(step)
+	_sync_debug_from_native()
 	_handle_paddle_contacts()
-	_update_sleep_state(step, metrics.x, metrics.y)
-
-
-func _set_bow_center(z: float) -> void:
-	_bow_center = clampf(z, -NET_WIDTH * 0.5 + 0.001, NET_WIDTH * 0.5 - 0.001)
-	for column in range(COLUMNS + 1):
-		var dz := _script_rest_positions[column].z - _bow_center
-		var radius := minf(_bow_center + NET_WIDTH * 0.5 if dz < 0.0 else NET_WIDTH * 0.5 - _bow_center, BOW_RADIUS)
-		var u := minf(absf(dz) / maxf(radius, 0.001), 1.0)
-		_bow_weights[column] = (1.0 - u * u) * (1.0 - u * u)
-	_bow_weights[0] = 0.0
-	_bow_weights[COLUMNS] = 0.0
-
-
-func _sync_modal_from_arrays() -> void:
-	if _fallback_debug_access and (_script_positions != _debug_modal_positions or _script_velocities != _debug_modal_velocities):
-		_modal_import_dirty = true
-	if not _modal_import_dirty:
-		return
-	var peak := 0.0
-	var peak_index := _grid_index(int(COLUMNS / 2.0), 0)
-	for i in range(_script_positions.size()):
-		var d := _script_positions[i].x - _script_rest_positions[i].x
-		if _script_inverse_mass[i] > 0.0 and absf(d) > absf(peak):
-			peak = d
-			peak_index = i
-	_bow_depth = clampf(peak, -MAX_DISPLACEMENT, MAX_DISPLACEMENT)
-	_bow_speed = _script_velocities[peak_index].x
-	_set_bow_center(_script_rest_positions[peak_index].z)
-	_modal_import_dirty = false
-
-
-func _publish_bow(step: float) -> Vector2:
-	var max_step := 0.0
-	var max_speed := 0.0
-	for i in range(_script_positions.size()):
-		_script_previous[i] = _script_positions[i]
-		if _script_inverse_mass[i] <= 0.0:
-			continue
-		var p := _script_rest_positions[i]
-		p.x += _bow_depth * _bow_weights[i % (COLUMNS + 1)]
-		_script_positions[i] = p
-		var change := p - _script_previous[i]
-		if step > 0.0:
-			_script_velocities[i] = change / step
-		max_step = maxf(max_step, change.length_squared())
-		max_speed = maxf(max_speed, _script_velocities[i].length_squared())
-	_refresh_debug_modal_snapshot()
-	return Vector2(max_step, max_speed)
-
-
-func _refresh_debug_modal_snapshot() -> void:
-	if not _fallback_debug_access:
-		return
-	for i in range(_script_positions.size()):
-		_debug_modal_positions[i] = _script_positions[i]
-		_debug_modal_velocities[i] = _script_velocities[i]
+	_update_sleep_state(step, native_metrics.x, native_metrics.y)
 
 
 func _update_sleep_state(step: float, max_step_squared: float, max_speed_squared: float) -> void:
@@ -399,15 +291,6 @@ func _build_particle_grid() -> void:
 	# Clear every cache on rebuild; tests and scene resets may call this twice.
 	_native_net = null
 	_debug_arrays = false
-	_constraint_a.clear()
-	_constraint_b.clear()
-	_constraint_rest.clear()
-	_constraint_stiffness.clear()
-	_constraint_first_share.clear()
-	_constraint_second_share.clear()
-	_active_constraints.clear()
-	_boundary_indices.clear()
-	_last_ball_position.clear()
 	_last_net_hit_frame.clear()
 	_contact_samples = 0
 	_contact_events = 0
@@ -415,11 +298,11 @@ func _build_particle_grid() -> void:
 	_sleep_rest_positions.clear()
 	wake()
 	var count := (COLUMNS + 1) * (ROWS + 1)
-	_positions.resize(count)
-	_previous.resize(count)
-	_velocities.resize(count)
-	_rest_positions.resize(count)
-	_inverse_mass.resize(count)
+	_script_positions.resize(count)
+	_script_previous.resize(count)
+	_script_velocities.resize(count)
+	_script_rest_positions.resize(count)
+	_script_inverse_mass.resize(count)
 
 	var particle_mass := NET_MASS / float(count)
 	for row in range(ROWS + 1):
@@ -428,30 +311,24 @@ func _build_particle_grid() -> void:
 			var y := NET_BOTTOM + NET_HEIGHT * float(row) / float(ROWS)
 			var z := (float(column) / float(COLUMNS) - 0.5) * NET_WIDTH
 			var particle_position := Vector3(0.0, y, z)
-			_positions[index] = particle_position
-			_previous[index] = particle_position
-			_rest_positions[index] = particle_position
-			_velocities[index] = Vector3.ZERO
+			_script_positions[index] = particle_position
+			_script_previous[index] = particle_position
+			_script_rest_positions[index] = particle_position
+			_script_velocities[index] = Vector3.ZERO
 			# Side bindings are tied to the posts along their full height.
 			var anchored := column == 0 or column == COLUMNS
-			_inverse_mass[index] = 0.0 if anchored else 1.0 / particle_mass
+			_script_inverse_mass[index] = 0.0 if anchored else 1.0 / particle_mass
 
-	for column in range(COLUMNS + 1):
-		_boundary_indices.append(_grid_index(column, 0))
-		_boundary_indices.append(_grid_index(column, ROWS))
-
-	_bow_depth = 0.0
-	_bow_speed = 0.0
-	_bow_weights.resize(COLUMNS + 1)
-	_set_bow_center(0.0)
-	_modal_import_dirty = false
-	_fallback_debug_access = false
-
-	if NativePhysics.available() and ClassDB.class_exists("RustSoftNet"):
-		_native_net = ClassDB.instantiate("RustSoftNet")
-		_native_net.import_state(_script_positions, _script_previous, _script_velocities,
-				_script_rest_positions, _script_inverse_mass)
-		_native_net.set_support_transform(_support_transform())
+	if not NativePhysics.available() or not ClassDB.class_exists("RustSoftNet"):
+		push_error("RustSoftNet is required; the GDScript cloth solver has been removed.")
+		return
+	_native_net = ClassDB.instantiate("RustSoftNet")
+	if _native_net == null:
+		push_error("RustSoftNet failed to instantiate.")
+		return
+	_native_net.import_state(_script_positions, _script_previous, _script_velocities,
+			_script_rest_positions, _script_inverse_mass)
+	_native_net.set_support_transform(_support_transform())
 
 
 func _grid_index(column: int, row: int) -> int:
@@ -466,34 +343,13 @@ func _build_displacement_texture() -> void:
 
 
 func _update_displacement_texture() -> void:
-	if _native_net != null:
-		_sync_debug_to_native()
-		var native_data: PackedByteArray = _native_net.displacement_bytes()
-		if native_data != _last_displacement_data:
-			_displacement_image.set_data(COLUMNS + 1, ROWS + 1, false, Image.FORMAT_RGBA8, native_data)
-			_displacement_texture.update(_displacement_image)
-			_texture_updates += 1
-			_last_displacement_data = native_data
-		_visual_dirty = false
-		return
-	var encode_scale := 0.5 / DISPLACEMENT_TEXTURE_RANGE
-	for row in range(ROWS + 1):
-		# Image row 0 is sampled at UV v = 0 (bottom of the net).
-		var image_row := row
-		for column in range(COLUMNS + 1):
-			var index := _grid_index(column, row)
-			var displacement := _script_positions[index] - _script_rest_positions[index]
-			_displacement_image.set_pixel(column, image_row, Color(
-					clampf(displacement.x * encode_scale + 0.5, 0.0, 1.0),
-					clampf(displacement.y * encode_scale + 0.5, 0.0, 1.0),
-					clampf(displacement.z * encode_scale + 0.5, 0.0, 1.0), 1.0))
-	# The displayed image is RGBA8: small ongoing cloth motion can encode to
-	# the same pixels. Keep simulating, but avoid resubmitting identical data.
-	var displacement_data := _displacement_image.get_data()
-	if displacement_data != _last_displacement_data:
+	_sync_debug_to_native()
+	var native_data: PackedByteArray = _native_net.displacement_bytes()
+	if native_data != _last_displacement_data:
+		_displacement_image.set_data(COLUMNS + 1, ROWS + 1, false, Image.FORMAT_RGBA8, native_data)
 		_displacement_texture.update(_displacement_image)
 		_texture_updates += 1
-		_last_displacement_data = displacement_data
+		_last_displacement_data = native_data
 	_visual_dirty = false
 
 
@@ -611,68 +467,19 @@ func _make_net_material(color: Color, roughness: float, metallic: float, cull_sa
 	return material
 
 
-# Bilinear compatibility sampling without temporary Arrays/Dictionaries.
-func _sample_field(values: PackedVector3Array, y: float, z: float) -> Vector3:
-	var u := clampf((z + NET_WIDTH * 0.5) / NET_WIDTH, 0.0, 1.0) * float(COLUMNS)
-	var v := clampf((y - NET_BOTTOM) / NET_HEIGHT, 0.0, 1.0) * float(ROWS)
-	var column := mini(floori(u), COLUMNS)
-	var row := mini(floori(v), ROWS)
-	var next_column := mini(column + 1, COLUMNS)
-	var next_row := mini(row + 1, ROWS)
-	var du := u - float(column)
-	var dv := v - float(row)
-	return values[_grid_index(column, row)] * ((1.0 - du) * (1.0 - dv)) \
-			+ values[_grid_index(next_column, row)] * (du * (1.0 - dv)) \
-			+ values[_grid_index(column, next_row)] * ((1.0 - du) * dv) \
-			+ values[_grid_index(next_column, next_row)] * (du * dv)
-
-
 func _sample_displacement(y: float, z: float) -> Vector3:
-	if _native_net != null:
-		_sync_debug_to_native()
-		return _native_net.sample_position(y, z)
-	return _sample_field(_script_positions, y, z)
+	_sync_debug_to_native()
+	return _native_net.sample_position(y, z)
 
 
 func _sample_velocity(y: float, z: float) -> Vector3:
-	if _native_net != null:
-		_sync_debug_to_native()
-		return _native_net.sample_velocity(y, z)
-	return _sample_field(_script_velocities, y, z)
+	_sync_debug_to_native()
+	return _native_net.sample_velocity(y, z)
 
 
 func _surface_normal(y: float, z: float, side: float) -> Vector3:
-	if _native_net != null:
-		_sync_debug_to_native()
-		return _native_net.surface_normal(y, z, side)
-	var epsilon := 0.006
-	var center := _sample_displacement(y, z).x
-	var slope_y := (_sample_displacement(y + epsilon, z).x - center) / epsilon
-	var slope_z := (_sample_displacement(y, z + epsilon).x - center) / epsilon
-	var normal := Vector3(1.0, -slope_y, -slope_z).normalized()
-	return normal if side >= 0.0 else -normal
-
-
-func resolve_ball(ball: RigidBody3D, state: PhysicsDirectBodyState3D) -> void:
-	var ball_id := ball.get_instance_id()
-	var current := state.transform.origin
-	if not _last_ball_position.has(ball_id):
-		_last_ball_position[ball_id] = current
-		return
-	var previous: Vector3 = _last_ball_position[ball_id]
-	_last_ball_position[ball_id] = current
-	if previous.distance_squared_to(current) > 0.25:
-		return
-	var result := _resolve_world_ball(previous, current, state.linear_velocity, state.angular_velocity, ball.mass)
-	if not result["touched"]:
-		return
-	var corrected := state.transform
-	corrected.origin = result["position"]
-	state.transform = corrected
-	state.linear_velocity = result["velocity"]
-	state.angular_velocity = result["spin"]
-	_last_ball_position[ball_id] = corrected.origin
-	_emit_net_touch(ball, result["contact_position"], result["impact_speed"])
+	_sync_debug_to_native()
+	return _native_net.surface_normal(y, z, side)
 
 
 # Standalone native-ball compatibility API. The batch Rust ball bridge borrows
@@ -689,13 +496,10 @@ func _resolve_world_ball(previous: Vector3, current: Vector3, velocity: Vector3,
 	var local_velocity := inverse.basis * velocity
 	var local_spin := inverse.basis * spin
 	_prepare_local_ball(local_previous, local_current)
-	var result: Dictionary
-	if _native_net != null:
-		_sync_debug_to_native()
-		result = _native_net.resolve_ball(local_previous, local_current, local_velocity, local_spin, mass)
-		_sync_debug_from_native()
-	else:
-		result = _resolve_script_ball(local_previous, local_current, local_velocity, local_spin, mass)
+	_sync_debug_to_native()
+	var result: Dictionary = _native_net.resolve_ball(local_previous, local_current,
+			local_velocity, local_spin, mass)
+	_sync_debug_from_native()
 	if result["touched"]:
 		wake()
 	result["position"] = support * (result["position"] as Vector3)
@@ -705,186 +509,18 @@ func _resolve_world_ball(previous: Vector3, current: Vector3, velocity: Vector3,
 	return result
 
 
-func _nearest_cloth_point(center: Vector3) -> Vector3:
-	var y := clampf(center.y, NET_BOTTOM, NET_BOTTOM + NET_HEIGHT)
-	var z := clampf(center.z, -NET_WIDTH * 0.5, NET_WIDTH * 0.5)
-	return Vector3(_sample_displacement(y, z).x, y, z)
-
-
-func _resolve_script_ball(previous: Vector3, current: Vector3, velocity: Vector3, spin: Vector3, mass: float) -> Dictionary:
-	var result := {"position": current, "velocity": velocity, "spin": spin,
-			"contact_position": Vector3.ZERO, "impact_speed": 0.0, "touched": false}
-	var radius := GameConstants.BALL_RADIUS
-	var margin := 0.006
-	if maxf(previous.y, current.y) + radius + margin < NET_BOTTOM \
-			or minf(previous.y, current.y) - radius - margin > NET_BOTTOM + NET_HEIGHT \
-			or minf(previous.z, current.z) > NET_WIDTH * 0.5 + radius + margin \
-			or maxf(previous.z, current.z) < -NET_WIDTH * 0.5 - radius - margin \
-			or minf(previous.x, current.x) > MAX_DISPLACEMENT + radius + margin \
-			or maxf(previous.x, current.x) < -MAX_DISPLACEMENT - radius - margin:
-		return result
-
-	# Resume before an approaching ball reaches the cloth, rather than after
-	# its impulse. The existing swept contact test still runs every ball tick.
-	if _sleeping and (minf(absf(previous.x), absf(current.x)) < MAX_DISPLACEMENT + radius + margin + 0.05 \
-			or previous.x * current.x <= 0.0):
-		wake()
-
-	# Swept sphere against the net rectangle.  Sampling the segment catches
-	# slow top-tape grazes and fast crossings with the same code; a pure
-	# x-plane crossing test misses balls that descend into the net while their
-	# centre is already inside the ball radius.
-	var best_distance_squared := INF
-	var best_t := 0.0
-	for sample_index in range(17):
-		var t := float(sample_index) / 16.0
-		var center := previous.lerp(current, t)
-		var distance_squared := center.distance_squared_to(_nearest_cloth_point(center))
-		if distance_squared < best_distance_squared:
-			best_distance_squared = distance_squared
-			best_t = t
-	var lo := maxf(0.0, best_t - 1.0 / 16.0)
-	var hi := minf(1.0, best_t + 1.0 / 16.0)
-	for _iteration in range(18):
-		var t1 := lo + (hi - lo) / 3.0
-		var t2 := hi - (hi - lo) / 3.0
-		var c1 := previous.lerp(current, t1)
-		var c2 := previous.lerp(current, t2)
-		if c1.distance_squared_to(_nearest_cloth_point(c1)) < c2.distance_squared_to(_nearest_cloth_point(c2)):
-			hi = t2
-		else:
-			lo = t1
-	var refined_t := (lo + hi) * 0.5
-	var refined_center := previous.lerp(current, refined_t)
-	if refined_center.distance_squared_to(_nearest_cloth_point(refined_center)) < best_distance_squared:
-		best_t = refined_t
-	var best_center := previous.lerp(current, best_t)
-	var penetration_radius := radius - 0.0004
-	# The minimum may be inside the plane or already on the outgoing side.
-	# Recover the first incident overlap, also preserving downward tape normals.
-	if best_center.distance_to(_nearest_cloth_point(best_center)) < penetration_radius \
-			and previous.distance_to(_nearest_cloth_point(previous)) > penetration_radius:
-		var first := 0.0
-		var last := best_t
-		for _iteration in range(24):
-			var t := (first + last) * 0.5
-			var p := previous.lerp(current, t)
-			if p.distance_to(_nearest_cloth_point(p)) <= penetration_radius:
-				last = t
-			else:
-				first = t
-		best_center = previous.lerp(current, last)
-	var best_point := _nearest_cloth_point(best_center)
-	var best_distance := best_center.distance_to(best_point)
-
-	if best_distance > radius + margin:
-		return result
-
-	var normal := best_center - best_point
-	if normal.length() < 0.00001:
-		normal = Vector3(1.0 if previous.x >= 0.0 else -1.0, 0.0, 0.0)
-	else:
-		normal = normal.normalized()
-	var previous_side := previous.x - _nearest_cloth_point(previous).x
-	if absf(normal.y) < 0.45 and normal.x * previous_side < 0.0:
-		normal = -normal
-
-	var contact_offset := -normal * radius
-	var ball_velocity := velocity + spin.cross(contact_offset)
-	var net_velocity := _sample_velocity(best_point.y, best_point.z)
-	var relative := ball_velocity - net_velocity
-	var normal_speed := relative.dot(normal)
-	var penetrating := best_distance < radius - 0.0002
-	if not penetrating:
-		# Within the fuzzy top-tape margin but not actually overlapping the
-		# ball: register the clip for sound/scoring without changing the flight.
-		_deform_patch(best_point.y, best_point.z, -normal, 0.0015)
-		result["touched"] = true
-		result["contact_position"] = best_point
-		result["impact_speed"] = maxf(-normal_speed, 0.15)
-		return result
-	if normal_speed >= -0.02:
-		return result
-
-	# The white top tape is a taut, slick band rather than the open mesh.  It
-	# bounces a clipping ball with the old tournament-net feel and only dents
-	# a couple of millimetres; the open cord field below is the soft part.
-	var top_tape := absf(normal.y) > 0.45
-	var ball_inverse := 1.0 / maxf(mass, 0.0001)
-	var net_inverse := 1.0 / NET_PATCH_MASS
-	var impulse_normal := Vector3.ZERO
-	if normal_speed < 0.0:
-		var restitution := 0.10 if top_tape else BALL_RESTITUTION
-		var impulse_magnitude := -(1.0 + restitution) * normal_speed \
-				/ (ball_inverse + net_inverse)
-		var impulse_direction := normal
-		if top_tape:
-			# The tape's tension responds vertically; it does not grab the
-			# ball's horizontal speed like the open mesh does.
-			impulse_direction = Vector3(0.0, signf(normal.y), 0.0)
-			normal_speed = relative.dot(impulse_direction)
-			impulse_magnitude = -(1.0 + restitution) * normal_speed \
-					/ (ball_inverse + net_inverse)
-		impulse_normal = impulse_direction * impulse_magnitude
-		velocity += impulse_normal * ball_inverse
-
-	var tangent := relative - normal * normal_speed
-	var impulse_tangent := Vector3.ZERO
-	if tangent.length() > 0.0001 and impulse_normal.length() > 0.000001 and not top_tape:
-		var max_tangent := BALL_FRICTION * impulse_normal.length()
-		var tangent_magnitude := minf(tangent.length() / (ball_inverse + net_inverse), max_tangent)
-		impulse_tangent = -tangent.normalized() * tangent_magnitude
-		velocity += impulse_tangent * ball_inverse
-		spin += contact_offset.cross(impulse_tangent) / GameConstants.BALL_INERTIA
-
-	if impulse_normal.length() > 0.000001 and not top_tape:
-		_apply_patch_impulse(best_point.y, best_point.z, -(impulse_normal + impulse_tangent))
-
-	# A real net is a tensioned membrane: even a light ball dents it by a few
-	# centimetres.  Add the geometric dent explicitly (the PBD constraints
-	# pull it back), while the impulse above handles the momentum exchange.
-	var dent_depth := 0.0015 if top_tape else clampf(-normal_speed * 0.0055, 0.004, 0.05)
-	_deform_patch(best_point.y, best_point.z, -normal, dent_depth)
-
-	result["position"] = best_point + normal * (radius + 0.0015)
-	result["velocity"] = velocity
-	result["spin"] = spin
-	result["contact_position"] = best_point
-	result["impact_speed"] = maxf(-normal_speed, 0.0)
-	result["touched"] = true
-	return result
-
-
 func _apply_patch_impulse(y: float, z: float, impulse: Vector3) -> void:
 	wake()
-	if _native_net != null:
-		_sync_debug_to_native()
-		_native_net.apply_patch_impulse(y, z, impulse)
-		_sync_debug_from_native()
-		return
-	_sync_modal_from_arrays()
-	_set_bow_center(z)
-	_bow_speed = clampf(_bow_speed + impulse.x / NET_PATCH_MASS, -2.0, 2.0)
-	for i in range(_script_velocities.size()):
-		if _script_inverse_mass[i] > 0.0:
-			_script_velocities[i] = Vector3(_bow_speed * _bow_weights[i % (COLUMNS + 1)], 0.0, 0.0)
-	_refresh_debug_modal_snapshot()
+	_sync_debug_to_native()
+	_native_net.apply_patch_impulse(y, z, impulse)
+	_sync_debug_from_native()
 
 
 func _deform_patch(y: float, z: float, direction: Vector3, depth: float) -> void:
 	wake()
-	if _native_net != null:
-		_sync_debug_to_native()
-		_native_net.deform_patch(y, z, direction, depth)
-		_sync_debug_from_native()
-		return
-	_sync_modal_from_arrays()
-	var dent := direction.x * depth
-	if absf(dent) < 1.0e-12:
-		return
-	_set_bow_center(z)
-	_bow_depth = clampf(dent if dent * _bow_depth <= 0.0 or absf(dent) > absf(_bow_depth) else _bow_depth, -MAX_DISPLACEMENT, MAX_DISPLACEMENT)
-	_publish_bow(0.0)
+	_sync_debug_to_native()
+	_native_net.deform_patch(y, z, direction, depth)
+	_sync_debug_from_native()
 
 
 func _emit_net_touch(ball: Node, contact_position: Vector3, impact_speed: float) -> void:
@@ -937,16 +573,8 @@ func _handle_paddle_contacts() -> void:
 		var paddle_velocity := local_linear
 		if paddle.has_method("get_impact_velocity"):
 			paddle_velocity = inverse.basis * paddle.get_impact_velocity(contact_point)
-		if _native_net != null:
-			_sync_debug_to_native()
-			var touched: bool = _native_net.paddle_contact(blade_center, paddle_velocity)
-			if touched:
-				wake()
-				_sync_debug_from_native()
-			continue
-		var approach := paddle_velocity.dot(-normal)
-		if approach <= 0.01 and absf(offset) >= radius:
-			continue
-		wake()
-		var depth := maxf(maxf(radius - absf(offset), 0.0), clampf(approach * 0.0035, 0.002, 0.028))
-		_deform_patch(blade_center.y, blade_center.z, -normal, depth)
+		_sync_debug_to_native()
+		var touched: bool = _native_net.paddle_contact(blade_center, paddle_velocity)
+		if touched:
+			wake()
+			_sync_debug_from_native()

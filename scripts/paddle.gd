@@ -94,8 +94,9 @@ func _ready() -> void:
 	_capture_tracking = PhysicsTelemetry.enabled() and bool(ProjectSettings.get_setting("physics/telemetry/collision_capture", false))
 	collision_layer = 4
 	collision_mask = 2
-	if NativePhysics.available() and NativePhysics.ball_backend() == "native":
-		collision_mask = 0
+	# Rust ball contacts query blade geometry directly; Jolt body stays for
+	# controller tracking but must not also collide with the ball.
+	collision_mask = 0
 	add_to_group("paddle")
 	set_meta("paddle_node", self)
 

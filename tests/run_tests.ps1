@@ -13,6 +13,7 @@ $resolvedGodot = (Get-Command $Godot -ErrorAction Stop).Source
 $logDir = Join-Path $ProjectPath "tests/results"
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $suites = @(
+    @{ Scene = "native_physics_test"; Script = $true; Result = "NATIVE PHYSICS TEST RESULT" },
     @{ Scene = "menu_flow_test"; Result = "MENU FLOW TEST RESULT" },
     @{ Scene = "runtime_test"; Result = "SMOKE TEST RESULT" },
     @{ Scene = "physics_test"; Result = "PHYSICS TEST RESULT" },
@@ -24,7 +25,12 @@ $suites = @(
     @{ Scene = "haptic_test"; Result = "HAPTIC TEST RESULT" },
     @{ Scene = "cycles_batching_test"; Script = $true; Result = "CYCLES BATCH TEST" },
     @{ Scene = "dynamic_lighting_test"; Script = $true; Result = "DYNAMIC LIGHTING TEST" },
-    @{ Scene = "material_test"; Script = $true; Result = "MATERIAL TEST RESULT" }
+    @{ Scene = "material_test"; Script = $true; Result = "MATERIAL TEST RESULT" },
+    @{ Scene = "native_soft_net_test"; Script = $true; Result = "NATIVE SOFT NET TEST RESULT" },
+    @{ Scene = "native_ball_test"; Script = $true; Result = "NATIVE BALL TEST RESULT" },
+    @{ Scene = "net_render_test"; Script = $true; Result = "NET RENDER TEST RESULT" },
+    @{ Scene = "net_contact_test"; Script = $true; Result = "NET CONTACT TEST RESULT" },
+    @{ Scene = "collision_capture_test"; Script = $true; Result = "COLLISION CAPTURE TEST RESULT" }
 )
 foreach ($fps in $RenderFps) {
     foreach ($suite in $suites) {

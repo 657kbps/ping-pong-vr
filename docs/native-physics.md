@@ -1,6 +1,6 @@
 # Native physics builds
 
-Godot 4.7 uses the Rust `pingpong_core` physics library through `godot = 0.5.5` with the `api-4-7` feature. Core vectors and flight/contact calculations use `glam::DVec3` and `f64`; the soft-net solver retains `f32` intermediates where needed to match the GDScript mesh behavior. Conversion to Godot's standard `Vector3` happens at the extension boundary. The native ball and trajectory solver use flight steps no longer than 1 ms and share continuous table geometry.
+Godot 4.7 uses the Rust `pingpong_core` physics library through `godot = 0.5.5` with the `api-4-7` feature. Core vectors and flight/contact calculations use `glam::DVec3` and `f64`; the soft-net solver retains `f32` mesh-facing intermediates where needed to match Godot texture quantization. Conversion to Godot's standard `Vector3` happens at the extension boundary. The native ball and trajectory solver use flight steps no longer than 1 ms and share continuous table geometry.
 
 Install Python 3 and Rust **1.94.0** through rustup. The checked-in `rust/rust-toolchain.toml` selects this compiler, and `rust/Cargo.lock` pins dependency versions. Cargo's download cache defaults to the project-local `.cargo-cache`; build products are placed under `rust/target`. Neither is committed or exported.
 
@@ -32,11 +32,11 @@ The script selects the NDK LLVM linker and Android API 26. `--ndk PATH` and `--a
 
 ## Backend and profile selection
 
-`NativePhysics.kernel()` lazily instantiates `PingPongPhysics` and returns a `Variant`, or null when unavailable. `NativePhysics.available()` is the shared feature probe. The game falls back to the original GDScript code when the library has not been built.
+`NativePhysics.kernel()` lazily instantiates `PingPongPhysics`. `NativePhysics.require_runtime()` is the startup gate: it requires `PingPongPhysics`, `RustBallKernel` and `RustSoftNet`, and exits the game with an error when the library is missing. There is no GDScript physics fallback.
 
 The packaged default profile is `res://physics_profiles/measured-v1.json`, which uses the measurement-derived tables documented in [physics-measurements.md](physics-measurements.md). `physics_profiles/default-v1.json` remains the pre-measurement gameplay baseline for calibration comparison.
 
-Set `PINGPONG_PHYSICS=gdscript` or the project setting `pingpong/physics/backend="gdscript"` to explicitly choose the fallback. `NativePhysics.ball_backend()` reads `PINGPONG_BALL_BACKEND`, then `pingpong/physics/ball_backend`, and accepts `native`, `flight` or `jolt` (default `native`); these stage switches let the live ball path be compared independently. The same validated profile is used by both backends. The fallback preserves its legacy trajectory simulation cadence, while Rust uses the finer shared flight step; small trajectory differences between modes are expected.
+Rust is the only physics backend. `PINGPONG_BALL_BACKEND`, `PINGPONG_PHYSICS` and the old `pingpong/physics/backend` switch no longer exist. Jolt still owns the paddle bodies used for controller tracking; the ball is a frozen transform host stepped only by `RustBallKernel`, and the net is stepped only by `RustSoftNet`.
 
 Profile priority, from lowest to highest:
 
@@ -48,7 +48,7 @@ Profile priority, from lowest to highest:
 
 Profile JSON may omit fields, which receive defaults. Optional `table_speed_points`, `table_restitution_values` and `table_friction_values` arrays define interpolated coefficients against normal impact speed; all three default to empty, preserving the scalar coefficients. Nonempty arrays must have matching lengths.
 
-Optional `aero_tables` stores the Sony AI measured aerodynamic model: `drag_rows` contain `speed`, `spin_points` and `cd_values`; `magnus_rows` contain `speed` and the piecewise `m1/s/omega_b/a/b/c` coefficients. When present, both native and fallback paths evaluate `CD(Re, Sp)` and `CM(v, |omega|)` directly and ignore the legacy one-dimensional `drag_speed_*` / `magnus_*` fallback fields. Drag rows are linearly interpolated in speed and extrapolated from 17.5 to 30 m/s; Magnus rows are clipped to their measured 2.0–17.0 m/s range.
+Optional `aero_tables` stores the Sony AI measured aerodynamic model: `drag_rows` contain `speed`, `spin_points` and `cd_values`; `magnus_rows` contain `speed` and the piecewise `m1/s/omega_b/a/b/c` coefficients. When present, the native core evaluates `CD(Re, Sp)` and `CM(v, |omega|)` directly and ignores the legacy one-dimensional `drag_speed_*` / `magnus_*` fields. Drag rows are linearly interpolated in speed and extrapolated from 17.5 to 30 m/s; Magnus rows are clipped to their measured 2.0–17.0 m/s range.
 
 Rubber presets may additionally contain optional `restitution_slope_per_m_s` and `spin_damping`. The former selects the measured linear law `e = e0 + slope * |vn|` instead of the legacy exponential decay; the latter multiplies the ball spin component normal to the contact surface. Omitting either field preserves the old behavior.
 
@@ -62,15 +62,14 @@ The kernel sweeps the ball against the rounded table box, finite flat blade cyli
 
 Cloth state stays in `RustSoftNet`: 147 particles, 744 constraints, eight solver iterations. Ball contacts share the same substep loop without GDScript callbacks, transfer momentum to the cloth and update ball velocity/spin. GDScript retains wake/sleep policy, gameplay signals and once-per-render-frame displacement-texture submission. Particle arrays are copied only when a debug consumer explicitly accesses them. Tests preserve baseline particle arithmetic and Godot texture byte quantization.
 
-Use `PINGPONG_BALL_BACKEND=flight` to keep Jolt contacts while Rust supplies flight forces; `jolt` keeps both live integration and contacts in Jolt while native prediction/net remain selectable. `PINGPONG_PHYSICS=gdscript` chooses the complete fallback. The fallback updates table materials from the shared profile once per physics tick; impact-speed curves are therefore sampled at tick cadence in Jolt, while native contacts sample them at the actual time of impact.
+All live ball contacts, flight forces, prediction and cloth response run through Rust. There is no Jolt ball contact path; table materials no longer need per-tick profile updates because Jolt never resolves the ball.
 
 ## Complete regression and desktop performance
 
 ```sh
-python3 tests/run_tests.py --backend all
-python3 tests/run_tests.py --backend native --fps 72 90 120 --suite physics_test --suite hit_lab --suite ai_test
-PINGPONG_PHYSICS=native godot --headless --xr-mode off --path . --script tests/native_performance_probe.gd
-PINGPONG_PHYSICS=gdscript godot --headless --xr-mode off --path . --script tests/native_performance_probe.gd
+python3 tests/run_tests.py
+python3 tests/run_tests.py --fps 72 90 120 --suite physics_test --suite hit_lab --suite ai_test
+godot --headless --xr-mode off --path . --script tests/native_performance_probe.gd
 ```
 
 The Python runner checks engine diagnostics as well as positive nonempty check counts. It writes suite logs under `tests/results`. The performance probe warms each operation and records mean/p50/p95/p99 microseconds for stroke solving, return-window prediction and an awake net step in separate backend processes. Results include backend, Godot version and physics rate. The measured desktop timings, passed checks and platform coverage are recorded in [native-physics-validation.md](native-physics-validation.md). These desktop timings do not establish a headset frame budget; use the opt-in device telemetry described in [physics-calibration.md](physics-calibration.md) to validate PICO/Quest tracking, latency and timing distributions.
@@ -101,7 +100,7 @@ Run the native-required Godot integration suite after building (it fails if the 
 godot --headless --xr-mode off --path . --script tests/native_physics_test.gd
 ```
 
-It covers class registration, profile loading/rejection, exact contact defaults, hot loading, prediction and searches, batched stroke solving, RNG behavior and the explicit GDScript fallback. The Rust core also checks that a solved stroke lands at the same point/time through the live ball kernel and the predictor.
+It covers class registration, profile loading/rejection, exact contact defaults, hot loading, prediction and searches, batched stroke solving and RNG behavior. The Rust core also checks that a solved stroke lands at the same point/time through the live ball kernel and the predictor.
 
 Run core and calibration tests without Godot:
 

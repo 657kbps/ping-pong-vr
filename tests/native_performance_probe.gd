@@ -1,8 +1,7 @@
 extends SceneTree
 
-# Desktop A/B probe. Run once per process with PINGPONG_PHYSICS=native/gdscript.
-# Device telemetry provides headset measurements; these desktop numbers are not
-# accepted as proof of PICO frame budgets.
+# Desktop native physics probe. Device telemetry provides headset measurements;
+# these desktop numbers are not accepted as proof of PICO frame budgets.
 var _robot: AIPlayer
 var _net: SoftNet
 
@@ -49,13 +48,12 @@ func _run() -> void:
 	_net.sleep_enabled = false
 	_net._build_particle_grid()
 	_net._paddles = [null]
-	var backend := "native" if NativePhysics.available() else "gdscript"
-	var result := {"backend": backend, "engine": Engine.get_version_info()["string"],
+	var result := {"backend": "rust", "engine": Engine.get_version_info()["string"],
 		"physics_hz": Engine.physics_ticks_per_second,
 		"solve_stroke": _measure(_stroke, 200), "return_window": _measure(_window, 500),
 		"awake_net_step": _measure(_net_step, 500), "net_debug_mirror": _net._debug_arrays}
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://tests/results"))
-	var file := FileAccess.open("res://tests/results/native-performance-%s.json" % backend, FileAccess.WRITE)
+	var file := FileAccess.open("res://tests/results/native-performance-rust.json", FileAccess.WRITE)
 	if file == null:
 		printerr("Cannot write benchmark result")
 		quit(1)
