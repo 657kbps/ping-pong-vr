@@ -1,6 +1,6 @@
 # 实测乒乓球数据与物理参数说明
 
-本文记录 `physics_profiles/measured-v3.json` 的来源、换算和当前实现边界。原始资料存放在本地 `reference_data/table_tennis/`（约 350 MB，含补下载的 AIMY；已在 `.gitignore` 中排除），来源清单见该目录的 `sources.csv`。
+本文记录 `physics_profiles/measured-v3.json` 的来源、换算和当前实现边界。完整验证报告见 [physics-validation-report-2026-11-04.md](physics-validation-report-2026-11-04.md)。原始资料存放在本地 `reference_data/table_tennis/`（约 350 MB，含补下载的 AIMY；已在 `.gitignore` 中排除），来源清单见该目录的 `sources.csv`。
 
 ## 1. 运行时默认配置
 
