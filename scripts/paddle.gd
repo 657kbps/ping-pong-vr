@@ -2,6 +2,7 @@ class_name Paddle
 extends RigidBody3D
 
 const PADDLE_MODEL := preload("res://assets/models/table_tennis_paddle.glb")
+const PADDLE_CULLING := preload("res://scripts/static_mesh_culling.gd")
 const PADDLE_MODEL_MESH := "PaddleMesh"
 const FRONT_RUBBER_SURFACE := 4
 const BACK_RUBBER_SURFACE := 6
@@ -49,7 +50,6 @@ var _tracked_linear := Vector3.ZERO
 var _tracked_angular := Vector3.ZERO
 var _commanded_linear_velocity := Vector3.ZERO
 var _commanded_angular_velocity := Vector3.ZERO
-var _flash_tween: Tween
 var _shadow: MeshInstance3D
 var _shadow_material: ShaderMaterial
 var _shadow_position := Vector3.ZERO
@@ -60,6 +60,15 @@ var _contact_material: PhysicsMaterial
 var _local_center_of_mass := Vector3.ZERO
 var tracking_position_error := 0.0
 var tracking_angle_error := 0.0
+# Detailed pose clocks are opt-in; normal play performs no diagnostic clock reads.
+var _capture_tracking := false
+var diagnostic_target_us := 0
+var diagnostic_target_frame := -1
+var diagnostic_visual_us := 0
+var diagnostic_solver_us := 0
+var diagnostic_solver_frame := -1
+var diagnostic_solver_start := Transform3D.IDENTITY
+var diagnostic_solver_reconciled := Transform3D.IDENTITY
 var last_surface_restitution := GameConstants.PADDLE_RESTITUTION
 var last_lateral_restitution := 0.6773
 var last_throw_coefficient := 1.0
@@ -82,8 +91,11 @@ func setup(side: int, controller: String = "human", ai_ref = null) -> void:
 
 
 func _ready() -> void:
+	_capture_tracking = PhysicsTelemetry.enabled() and bool(ProjectSettings.get_setting("physics/telemetry/collision_capture", false))
 	collision_layer = 4
 	collision_mask = 2
+	if NativePhysics.available() and NativePhysics.ball_backend() == "native":
+		collision_mask = 0
 	add_to_group("paddle")
 	set_meta("paddle_node", self)
 
@@ -152,11 +164,17 @@ func _ready() -> void:
 
 
 func update_visual_transform(value: Transform3D) -> void:
+	if _capture_tracking:
+		diagnostic_visual_us = Time.get_ticks_usec()
 	if _visual_root != null:
 		_visual_root.global_transform = value
 
 
 func set_target_transform(value: Transform3D, snap: bool = false) -> void:
+	if _capture_tracking:
+		diagnostic_target_us = Time.get_ticks_usec()
+		diagnostic_target_frame = Engine.get_physics_frames()
+		diagnostic_visual_us = diagnostic_target_us
 	_target_transform = value.orthonormalized()
 	_tracked_motion = false
 	_has_target = true
@@ -196,6 +214,11 @@ func reset_motion() -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if _capture_tracking:
+		diagnostic_solver_us = Time.get_ticks_usec()
+		diagnostic_solver_frame = Engine.get_physics_frames()
+		diagnostic_solver_start = state.transform
+		diagnostic_solver_reconciled = state.transform
 	if not _has_target:
 		state.linear_velocity = Vector3.ZERO
 		state.angular_velocity = Vector3.ZERO
@@ -208,6 +231,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	# snap only in that reset case.  Normal swings never use this path.
 	if delta_position.length() > 1.2:
 		state.transform = _target_transform
+		if _capture_tracking:
+			diagnostic_solver_reconciled = state.transform
 		state.linear_velocity = Vector3.ZERO
 		state.angular_velocity = Vector3.ZERO
 		_commanded_linear_velocity = Vector3.ZERO
@@ -270,6 +295,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	state.angular_velocity = commanded_angular
 	_commanded_linear_velocity = commanded_linear
 	_commanded_angular_velocity = commanded_angular
+	if _capture_tracking:
+		diagnostic_solver_reconciled = state.transform
 
 
 func sweep_pose_correction(space: PhysicsDirectSpaceState3D,
@@ -428,24 +455,9 @@ func get_blade_global_position() -> Vector3:
 
 
 func on_ball_hit(ball_node, contact: Vector3, normal: Vector3) -> void:
-	flash()
 	if controlled_by == "ai" and ai_controller != null and is_instance_valid(ai_controller):
 		if ai_controller.has_method("on_ball_hit"):
 			ai_controller.on_ball_hit(ball_node, contact, normal)
-
-
-func flash() -> void:
-	if front_material == null:
-		return
-	if _flash_tween != null and _flash_tween.is_valid():
-		_flash_tween.kill()
-	front_material.emission_enabled = true
-	front_material.emission = Color(1.0, 0.45, 0.32)
-	_flash_tween = create_tween()
-	_flash_tween.set_trans(Tween.TRANS_QUAD)
-	_flash_tween.set_ease(Tween.EASE_OUT)
-	_flash_tween.tween_property(front_material, "emission_energy_multiplier", 2.2, 0.025)
-	_flash_tween.tween_property(front_material, "emission_energy_multiplier", 0.25, 0.16)
 
 
 func _build_visuals() -> void:
@@ -463,10 +475,16 @@ func _build_visuals() -> void:
 		return
 
 	# Duplicate the mesh and its materials per bat. This keeps each paddle's
-	# surface materials private, so a hit flash on the player's red rubber
+	# surface materials private, so rubber tuning on the player's red sheet
 	# cannot affect the AI paddle.
 	var source_mesh := paddle_mesh.mesh as ArrayMesh
+	# Classify the shared imported mesh before duplicating it. The conservative
+	# result is cached on that resource and reused by the second bat.
+	var cull_back := PADDLE_CULLING.can_cull_back(source_mesh)
 	var mesh_copy := source_mesh.duplicate() as ArrayMesh
+	paddle_mesh.set_meta("paddle_backface_culling", cull_back)
+	mesh_copy.set_meta("paddle_backface_culling", cull_back)
+	var vertex_lit_surfaces := 0
 	for surface_index in range(source_mesh.get_surface_count()):
 		var source := source_mesh.surface_get_material(surface_index)
 		if source == null:
@@ -474,6 +492,16 @@ func _build_visuals() -> void:
 		var material := source.duplicate() as StandardMaterial3D
 		if material == null:
 			continue
+		if cull_back:
+			material.cull_mode = BaseMaterial3D.CULL_BACK
+		# The dense untextured blade/rubber surfaces need only vertex diffuse
+		# lighting. Keep textured/normal-mapped surfaces, especially the walnut
+		# handle, on their authored fragment shader for close-up wood detail.
+		if surface_index <= BACK_RUBBER_SURFACE and material.albedo_texture == null \
+				and not material.normal_enabled and material.normal_texture == null:
+			material.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+			material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+			vertex_lit_surfaces += 1
 		# glTF's specular extension is not mapped by every Godot importer.
 		# Keep the moving rubber and walnut matte under the unchanged room lights.
 		if surface_index in [FRONT_RUBBER_SURFACE, BACK_RUBBER_SURFACE]:
@@ -488,6 +516,11 @@ func _build_visuals() -> void:
 		elif surface_index == BACK_RUBBER_SURFACE:
 			back_material = material
 	paddle_mesh.mesh = mesh_copy
+	paddle_mesh.set_meta("paddle_vertex_lit_surfaces", vertex_lit_surfaces)
+	mesh_copy.set_meta("paddle_vertex_lit_surfaces", vertex_lit_surfaces)
+	print("PADDLE_RENDER ", JSON.stringify({"paddle": str(name),
+		"backface_culling": cull_back, "surfaces": mesh_copy.get_surface_count(),
+		"vertex_lit_surfaces": vertex_lit_surfaces}))
 	# Paddles are children of the players, outside Arena's layer traversal.
 	# Keep both players on the same live-light layer as the soft net.
 	paddle_mesh.layers = 2

@@ -1,0 +1,8 @@
+{
+  "fixed_view": true,
+  "msaa_3d": 1,
+  "phase_seconds": 20.0,
+  "phases": ["rally", "net"],
+  "physics_telemetry": true,
+  "physics_collision_capture": true
+}

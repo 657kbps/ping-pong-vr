@@ -1,0 +1,16 @@
+{
+    "fixed_view": true,
+    "msaa_3d": 2,
+    "render_scale": 1.0,
+    "foveation_level": 3,
+    "foveation_dynamic": false,
+    "physics_telemetry": false,
+    "physics_collision_capture": false,
+    "phase_seconds": 18.0,
+    "phases": ["near_down", "lean_net", "paddle_near"],
+    "views": {
+        "near_down": {"position": [-1.55, 1.35, 0.0], "pitch_degrees": -25.0},
+        "lean_net": {"position": [-0.65, 1.15, 0.25], "pitch_degrees": -38.0},
+        "paddle_near": {"position": [-2.3, 1.65, 0.0], "pitch_degrees": -15.0, "near_paddle": true}
+    }
+}

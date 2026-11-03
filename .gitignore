@@ -9,6 +9,7 @@
 /.localapp/
 /.godot_appdata/
 /.godot_localappdata/
+/.godot_cache/
 __pycache__/
 *.py[cod]
 
@@ -27,6 +28,9 @@ KEYSTORE_INFO.txt
 # Generated QA artifacts
 /tests/results/*
 !/tests/results/.gdignore
+
+# External physics reference data (papers, datasets, sample videos)
+/reference_data/
 *.log
 *.avi
 /optix7cache.db
@@ -40,3 +44,11 @@ Desktop.ini
 *.tmp
 *.bak
 *.blend[0-9]*
+
+# Native physics source builds
+/.cargo-cache/
+/rust/.cargo-cache/
+/.rustup-home/
+/rust/target/
+/addons/pingpong_physics/bin/*
+!/addons/pingpong_physics/bin/.gitkeep

@@ -40,6 +40,11 @@ func _ready() -> void:
 		var config = JSON.parse_string(FileAccess.get_file_as_string(performance_path))
 		if config is Dictionary:
 			_performance_config = config
+	# Apply opt-in capture before ball/paddle construction can initialize telemetry.
+	if _performance_config.has("physics_telemetry"):
+		ProjectSettings.set_setting(PhysicsTelemetry.ENABLE_SETTING, bool(_performance_config["physics_telemetry"]))
+	if _performance_config.has("physics_collision_capture"):
+		ProjectSettings.set_setting("physics/telemetry/collision_capture", bool(_performance_config["physics_collision_capture"]))
 	_initialize_xr()
 	if not vr_active and DisplayServer.get_name() != "headless":
 		push_error("OpenXR is required. Start your headset runtime before launching Ping Pong VR.")
@@ -57,6 +62,10 @@ func _ready() -> void:
 		" / TEST RANGE" if test_mode else "",
 		_ai.get_difficulty_name() if _ai != null else "LAB"
 	])
+	var native_active := NativePhysics.available()
+	print("PHYSICS_BACKEND ", JSON.stringify({"native_available": native_active,
+		"ball_backend": NativePhysics.ball_backend() if native_active else "gdscript",
+		"profile_id": NativePhysics.value("profile_id", "default")}))
 	if not _performance_config.is_empty():
 		var probe := preload("res://scripts/performance_probe.gd").new()
 		probe.configure(self, _performance_config)

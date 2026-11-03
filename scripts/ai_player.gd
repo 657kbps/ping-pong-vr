@@ -135,7 +135,6 @@ func _execute_serve() -> void:
 	var solution := Trajectory.find_serve(origin, spin, _rng)
 	serving = false
 	_post_serve_lock = 0.28
-	paddle.flash()
 	serve_launched.emit(origin, solution["velocity"], solution["spin"])
 
 
@@ -267,6 +266,12 @@ func _update_plan() -> void:
 
 
 func _solve_stroke(contact: Vector3, incoming: Vector3, incoming_spin: Vector3) -> void:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		var solution: Dictionary = native.solve_stroke_limited(contact, incoming, incoming_spin, paddle.front_rubber, _move_speed())
+		_stroke_front = solution["front"]
+		_stroke_velocity = solution["velocity"]
+		return
 	_stroke_front = Vector3(-1.0, 0.2, 0.0).normalized()
 	_stroke_velocity = Vector3(-0.7, 0.0, 0.0)
 	# Face yaw counters sideways incoming motion as well as sidespin. Solve
@@ -318,6 +323,7 @@ func _stroke_candidate_normal(yaw_center: float, elevation: float, yaw_offset: f
 
 func _score_stroke_with_normal(contact: Vector3, incoming: Vector3, incoming_spin: Vector3,
 		elevation: float, yaw_offset: float, speed: float, normal: Vector3) -> Dictionary:
+	speed = clampf(speed, 0.0, _move_speed())
 	var bat_velocity := Vector3(-speed, 0.0, 0.0)
 	var relative := incoming - bat_velocity
 	if relative.dot(normal) >= -0.1:
@@ -403,4 +409,3 @@ func on_ball_hit(_ball_node, contact: Vector3, _normal: Vector3) -> void:
 	_recovery_until = _time + 0.16
 	_plan_valid = false
 	# No ball impulses, velocity replacement or post-contact corrections.
-	paddle.flash()

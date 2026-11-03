@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "profile_id": "default-v1",
+  "drag_speed_points": [0.0, 6.0, 15.0, 28.0, 42.0],
+  "drag_speed_values": [0.134, 0.128, 0.126, 0.123, 0.120],
+  "magnus_speed_points": [0.0, 6.0, 15.0, 28.0, 42.0],
+  "magnus_speed_values": [1.04, 1.00, 0.98, 0.95, 0.93],
+  "magnus_coeff": 0.0022,
+  "magnus_spin_ratio_knee": 0.35,
+  "magnus_saturation_floor": 0.82,
+  "spin_decay": 0.12,
+  "table_restitution": 0.915,
+  "table_friction": 0.25,
+  "table_speed_points": [],
+  "table_restitution_values": [],
+  "table_friction_values": [],
+  "rubber_speed_decay": 12.0,
+  "rubber_presets": {
+    "soft": {"name": "SOFT", "restitution_at_rest": 0.78, "restitution_at_speed": 0.70, "friction": 0.75, "lateral_restitution": 0.6012, "throw_coefficient": 1.0},
+    "balanced": {"name": "BALANCED", "restitution_at_rest": 0.82, "restitution_at_speed": 0.74, "friction": 0.82, "lateral_restitution": 0.6773, "throw_coefficient": 1.0},
+    "hard": {"name": "HARD", "restitution_at_rest": 0.86, "restitution_at_speed": 0.78, "friction": 0.93, "lateral_restitution": 0.7500, "throw_coefficient": 1.0}
+  },
+  "calibration": {
+    "status": "baseline-unmeasured",
+    "provenance": "Existing GameConstants baseline, versioned for reproducibility. Not fitted to real measurements; no claim of physical accuracy.",
+    "version": 1
+  }
+}

@@ -9,7 +9,7 @@
 | 项目 | 当前默认值与含义 |
 | --- | --- |
 | XR 渲染尺寸 | `XR_RENDER_SCALE = 1.0`，保持 OpenXR runtime 推荐的原生渲染尺寸；项目窗口尺寸不是每眼尺寸的依据 |
-| MSAA | `anti_aliasing/quality/msaa_3d = 1`，对应 2× |
+| MSAA | Android/mobile 的 `anti_aliasing/quality/msaa_3d.mobile = 2` 对应 4×；通用值为 1（2×） |
 | 固定注视点渲染 FFR | level 1，低等级；`foveation_dynamic = false`；不缩小相机 FOV |
 | 眼动与 subsampled images | 均关闭；保持当前 PICO runtime 可用的固定 FFR 路径 |
 | 各向异性过滤 | `anisotropic_filtering_level = 3`，对应 8×；图集 sampler 使用各向异性 mipmap 过滤 |
@@ -18,7 +18,7 @@
 | 物理 | 180 Hz，单步约 5.56 ms；显示目标 90 Hz 时每帧约两个物理步 |
 | 渲染器 | Windows 默认 Mobile / D3D12，Android 的 `.mobile` 覆盖使用 Compatibility |
 
-90 Hz 对应约 11.11 ms 的显示周期。启动日志中“请求 90 Hz”或 runtime 当前为 90 Hz，均不能证明每帧工作在预算内。原生分辨率、2× MSAA 和当前图集画质是这一轮优化的默认基线。
+90 Hz 对应约 11.11 ms 的显示周期。启动日志中“请求 90 Hz”或 runtime 当前为 90 Hz，均不能证明每帧工作在预算内。Android 本轮优化保持原生分辨率、4× MSAA 和当前图集画质；桌面通用 MSAA 值与 Android 覆盖值应分别解释。固定站立机位和左右环视曾漏掉真实对局的俯视、贴网与近拍负载，不能据此声明普通对局稳定达标。
 
 Compatibility 默认不启用 Vulkan VRS；固定 FFR 通过 runtime 路径设置。诊断配置可以覆盖渲染缩放、FFR、VRS 和 MSAA，因此复测前应检查是否残留设备端 `performance.json`。读取位置和覆盖逻辑见[运行入口](../scripts/main.gd)与[可选性能采样器](../scripts/performance_probe.gd)。正式默认值不能根据一次带诊断覆盖的运行反推。
 
@@ -39,7 +39,7 @@ Compatibility 默认不启用 Vulkan VRS；固定 FFR 通过 runtime 路径设�
 - 读取导入网格的 LOD 索引，按变换尺度调整误差阈值，并向上归并阈值。保持原有简化三角形，避免合批后丢失距离简化能力。
 - 所有替代网格完成后才隐藏原节点；不删除原层级，不移动碰撞体。再次调用返回已保存的报告，不重复生成批次。
 - 玻璃及六个动态网部件不合批：`Net_Vertical_Cords`、`Net_Horizontal_Cords`、`Net_Bottom_Band`、`Net_Top_Tape`、`Net_Side_Binding_Far`、`Net_Side_Binding_Near`。网柱、夹具等固定部件可以按实际材质进入合批。
-- `Tabletop_Play_Surface` 在显示图集路径保留独立 `table_sheen = 0.45` 材质；不能用共享的普通静态材质替代。
+- `Tabletop_Play_Surface` 在显示图集路径保留独立 `table_sheen = 0.35` 材质；普通静态表面使用无 sheen 计算的[基础显示 shader](../assets/shaders/cycles_room_display_base.gdshader)，不能用共享的普通静态材质替代台面材质。
 - 有子节点的网格保持原绘制，避免隐藏父网格时连带隐藏独立子节点；带 overlay、skin、blend shape、独立可见距离、非默认 LOD bias、未知 shader，或不支持的透明/法线贴图/next pass 材质时也保留原网格。Cycles 材质缺少完整 UV2、网格缺少法线或不是三角形时同样跳过。
 
 门目前是静止环境的一部分。将来添加门动画时，需要把会动的门叶及附属件排除，或按运动根节点分别合批；保留铰链节点本身并不会让隐藏的原门叶驱动静态批次。
@@ -75,6 +75,14 @@ Compatibility 默认不启用 Vulkan VRS；固定 FFR 通过 runtime 路径设�
 [静态光照分层](../scripts/static_lighting_optimizer.gd)让静态表面使用 layer 1，球、球拍、动态网及玻璃等实时表面使用 layer 2，并将现场灯光的 cull mask 设为 2。两盏 AreaLight 的实时 shadow map 关闭，球和球拍的接触阴影仍由各自实现维护。静态合批不能破坏这些层或把旧 GI 重新绑定到批次。
 
 网柱和夹具使用共享的离线金属反射材质，可继续参与静态合批，无需运行时捕获 ReflectionProbe。资源生成与更新流程见[独立重烘焙文档](rebaking.md)。
+
+## 动态球拍与球网
+
+[球拍](../scripts/paddle.gd)在复制私有网格之前对共享源几何运行同一保守分类器，只有封闭且朝外的源模型才启用背面剔除。无 albedo 纹理且无法线贴图的表面使用逐顶点漫反射并关闭高光；带法线纹理的木柄保留逐像素路径。不得因此重建或丢弃导入 LOD、UV、木纹、胶皮颜色、发光或每把球拍的独立材质。
+
+[球网](../scripts/soft_net.gd)保留六个可变形／绑定部件和动态受光层。低成本 shader 使用逐顶点漫反射，粗糙度在 vertex 阶段赋值，关闭细绳高光；源网格也通过保守检查后才剔除背面。只沿法线的弓形位移是保持朝向的剪切；未知、开口或无法证明安全的源仍保留双面。shader 变体按照明和剔除组合缓存，不在热路径创建材质。物理形状和回正设计见[单弓形说明](net-modal-bow.md)。
+
+本轮实机选择过程、隔离实验和后续验收边界见[对局负载记录](pico-gameplay-optimization-2026-11-04.md)；各候选的帧率从所链接的实际日志与摘要读取。
 
 ## 模型更新后的性能检查
 

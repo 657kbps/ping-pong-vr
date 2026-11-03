@@ -1,14 +1,17 @@
-"""Bake the original Blender walnut shader onto the existing game handle.
+"""Bake the Blender walnut shader onto the existing game handle.
 
 Run with Blender, keeping the source blend and seven other GLB surfaces intact:
   blender --background SOURCE.blend --python tools/bake_paddle_wood.py -- \
     --input assets/models/table_tennis_paddle.glb \
-    --output .tools/paddle-wood/table_tennis_paddle-textured.glb
+    --output .tools/paddle-wood/table_tennis_paddle-textured.glb \
+    --material Handle_Reference_Wood
 
-The original material uses Generated coordinates, Noise and Bump nodes, which
-are not portable glTF shaders. Bake its unlit base colour and tangent-space
-normal to 1024px images. Only the handle primitive gains UVs and textures; all
-other primitives, node transforms, markers and material indices are preserved.
+The source material uses procedural Object coordinates, Noise and Bump nodes,
+which are not portable glTF shaders. Bake its unlit base colour and
+tangent-space normal to 1024px images. Only the handle primitive gains UVs and
+textures; all other primitives, node transforms, markers and material indices
+are preserved. The handle mesh is welded by position before UV projection so
+the wood grain uses large coherent islands instead of fragmented patches.
 """
 
 import argparse
@@ -128,7 +131,10 @@ def main():
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--size", type=int, default=1024)
-    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    parser.add_argument("--material", default="Handle_Walnut",
+                        help="Blender source material to bake (default: %(default)s)")
+    arg_start = sys.argv.index("--") + 1
+    args = parser.parse_args(sys.argv[arg_start:])
     source_path = args.input.resolve()
     output_path = args.output.resolve()
     if source_path == output_path:
@@ -147,9 +153,30 @@ def main():
     indices = [row[0] for row in read_accessor(document, binary, primitive["indices"])]
     triangles = [indices[i:i + 3] for i in range(0, len(indices), 3)]
 
+    # glTF splits vertices at normal/UV seams.  Weld by position before the UV
+    # unwrap, otherwise Smart UV Project sees hundreds of tiny disconnected
+    # patches and the baked wood grain becomes unreadable.
+    welded_positions = []
+    weld_map = {}
+    original_vertex_for_weld = []
+    welded_triangles = []
+    for triangle in triangles:
+        welded_triangle = []
+        for original_index in triangle:
+            point = positions[original_index]
+            key = (round(point[0], 6), round(point[1], 6), round(point[2], 6))
+            welded_index = weld_map.get(key)
+            if welded_index is None:
+                welded_index = len(welded_positions)
+                weld_map[key] = welded_index
+                welded_positions.append(point)
+                original_vertex_for_weld.append(original_index)
+            welded_triangle.append(welded_index)
+        welded_triangles.append(welded_triangle)
+
     # Read the real shader from the blend opened by this background process.
     # Original Generated coordinates are per-handle, not per complete paddle.
-    material = bpy.data.materials["Handle_Walnut"].copy()
+    material = bpy.data.materials[args.material].copy()
     material.name = "Godot_Walnut_Bake"
     principled = next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     roughness = principled.inputs["Roughness"].default_value
@@ -159,11 +186,13 @@ def main():
         bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.object.select_all(action="DESELECT")
     mesh = bpy.data.meshes.new("Godot_Handle_UV")
-    mesh.from_pydata(positions, [], triangles)
+    mesh.from_pydata(welded_positions, [], welded_triangles)
+    mesh.validate(verbose=False, clean_customdata=False)
     mesh.update()
-    mesh.normals_split_custom_set_from_vertices(normals)
     for polygon in mesh.polygons:
         polygon.use_smooth = True
+    mesh.set_sharp_from_angle(angle=math.radians(35))
+    mesh.update()
     handle = bpy.data.objects.new("Godot_Handle_Bake", mesh)
     bpy.context.scene.collection.objects.link(handle)
     handle.data.materials.append(material)
@@ -196,13 +225,14 @@ def main():
     vertices = {}
     for polygon in mesh.polygons:
         for loop_index in polygon.loop_indices:
-            vertex_index = mesh.loops[loop_index].vertex_index
+            welded_index = mesh.loops[loop_index].vertex_index
+            original_index = original_vertex_for_weld[welded_index]
             coordinate = tuple(uv.data[loop_index].uv)
-            key = (vertex_index, coordinate)
+            key = (original_index, coordinate)
             if key not in vertices:
                 vertices[key] = len(baked_positions)
-                baked_positions.append(positions[vertex_index])
-                baked_normals.append(normals[vertex_index])
+                baked_positions.append(positions[original_index])
+                baked_normals.append(normals[original_index])
                 # glTF's texture V direction is opposite Blender's UV V.
                 baked_uvs.append((coordinate[0], 1.0 - coordinate[1]))
             baked_indices.append((vertices[key],))
@@ -223,16 +253,32 @@ def main():
     pbr["baseColorTexture"] = {"index": albedo, "texCoord": 0}
     pbr["roughnessFactor"] = roughness
     handle_material["normalTexture"] = {"index": normal, "texCoord": 0, "scale": 1.0}
-    handle_material["extras"] = {"source_material": "Handle_Walnut",
+    handle_material["extras"] = {"source_material": args.material,
                                     "baked_from": Path(bpy.data.filepath).name,
                                     "bake_resolution": args.size}
+    # Blade and sponge shaders use procedural colour nodes that glTF cannot
+    # represent.  Preserve their authored average/base colours explicitly
+    # instead of letting them fall back to white.
+    for gltf_material in document["materials"]:
+        if gltf_material["name"] == "Handle_Wood":
+            continue
+        source = bpy.data.materials.get(gltf_material["name"])
+        if source is None or source.node_tree is None:
+            continue
+        principled = next((node for node in source.node_tree.nodes
+                           if node.type == "BSDF_PRINCIPLED"), None)
+        if principled is None:
+            continue
+        rgb = principled.inputs["Base Color"].default_value
+        gltf_material.setdefault("pbrMetallicRoughness", {})["baseColorFactor"] = [
+            float(rgb[0]), float(rgb[1]), float(rgb[2]), float(rgb[3])]
     for node in document["nodes"]:
         if "material_set" in node.get("extras", {}):
             node["extras"]["material_set"] = "PBR; original walnut albedo and normal baked to textures"
-    # Catch accidental broad re-exports: seven surfaces and materials stay exact.
-    for i, source_material in enumerate(original["materials"]):
-        if i != handle_index:
-            assert source_material == document["materials"][i]
+    # Catch accidental broad re-exports: material and surface order stay exact
+    # (non-handle base colours are explicitly restored from the source shader).
+    assert [material["name"] for material in original["materials"]] == \
+            [material["name"] for material in document["materials"]]
     for source_mesh, baked_mesh in zip(original["meshes"], document["meshes"]):
         assert len(source_mesh["primitives"]) == len(baked_mesh["primitives"])
         for old, new in zip(source_mesh["primitives"], baked_mesh["primitives"]):

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "profile_id": "SYNTHETIC-ground-truth-v1",
+  "drag_speed_points": [0, 6, 15, 28, 42],
+  "drag_speed_values": [0.145, 0.136, 0.131, 0.129, 0.124],
+  "magnus_speed_points": [0, 6, 15, 28, 42],
+  "magnus_speed_values": [1.04, 1.08, 0.96, 0.91, 0.88],
+  "magnus_coeff": 0.0025,
+  "magnus_spin_ratio_knee": 0.39,
+  "magnus_saturation_floor": 0.75,
+  "spin_decay": 0.18,
+  "table_restitution": 0.88,
+  "table_friction": 0.30,
+  "rubber_speed_decay": 14.0,
+  "rubber_presets": {
+    "balanced": {"name": "BALANCED", "restitution_at_rest": 0.85, "restitution_at_speed": 0.71, "friction": 0.89, "lateral_restitution": 0.63, "throw_coefficient": 1.08}
+  },
+  "calibration": {
+    "status": "SYNTHETIC-test-truth",
+    "provenance": "Deliberately invented coefficients used to generate the synthetic example and demonstrate recovery. Not real measurements, not a recommended gameplay profile.",
+    "version": 1
+  }
+}

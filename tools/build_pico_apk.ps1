@@ -4,7 +4,9 @@ param(
     [string]$Godot = (Join-Path $PSScriptRoot "..\.tools\godot\Godot_v4.7.2-stable_win64_console.exe"),
     [string]$JavaHome = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { "C:\Program Files\Android\Android Studio\jbr" }),
     [string]$AndroidSdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA "Android\Sdk" }),
-    [string]$BuildToolsVersion = "36.0.0"
+    [string]$BuildToolsVersion = "36.0.0",
+    [string]$Python = "python",
+    [string]$AndroidNdk = $(if ($env:ANDROID_NDK_HOME) { $env:ANDROID_NDK_HOME } elseif ($env:ANDROID_NDK_ROOT) { $env:ANDROID_NDK_ROOT } else { "" })
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,6 +35,24 @@ foreach ($path in @($godot, $apktool, $picoLoader, $keystorePropsPath,
     }
 }
 
+# Build both the editor host library and the PICO ARM64 library before export.
+# A release APK must never silently ship the GDScript fallback because a native
+# artifact was forgotten. Rust sources and caches are excluded by the preset.
+if (-not $AndroidNdk) {
+    $ndkRoot = Join-Path $AndroidSdk "ndk"
+    if (Test-Path -LiteralPath $ndkRoot -PathType Container) {
+        $candidate = Get-ChildItem -LiteralPath $ndkRoot -Directory |
+            Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+        if ($candidate) { $AndroidNdk = $candidate.FullName }
+    }
+}
+if (-not $AndroidNdk) { throw "Set -AndroidNdk or ANDROID_NDK_HOME to an installed Android NDK r27+." }
+& $Python (Join-Path $root "scripts\build_native_physics.py") windows --arch x86_64 --test
+if ($LASTEXITCODE -ne 0) { throw "Native host physics build failed" }
+& $Python (Join-Path $root "scripts\build_native_physics.py") android --arch arm64 --ndk $AndroidNdk
+if ($LASTEXITCODE -ne 0) { throw "Native PICO ARM64 physics build failed" }
+
 $props = @{}
 Get-Content $keystorePropsPath | ForEach-Object {
     $i = $_.IndexOf("=")
@@ -47,6 +67,10 @@ $unsignedApk = Join-Path $buildDir "PingPongVR-pico-unsigned.apk"
 $alignedApk = Join-Path $buildDir "PingPongVR-pico-aligned.apk"
 $finalApk = Join-Path $distDir $OutputName
 New-Item -ItemType Directory -Force $buildDir, $distDir | Out-Null
+# Keep Godot from scanning previously decoded APK contents as project resources
+# during a subsequent export. Only the export output belongs in these folders.
+$null = New-Item -ItemType File -Force (Join-Path $buildDir ".gdignore")
+$null = New-Item -ItemType File -Force (Join-Path $distDir ".gdignore")
 
 # 1. Godot release export (XR mode is encoded in the export preset).
 $env:APPDATA = $localAppData

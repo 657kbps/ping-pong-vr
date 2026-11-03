@@ -2,31 +2,78 @@
 
 项目使用 Godot 4.7.2 的预编译 Android 模板导出基础 APK，再通过 apktool 添加 PICO manifest 元数据与 OpenXR loader，最后对齐、签名并校验。当前流程不使用 Gradle。
 
-正常运行与无头测试不需要本页的工具链。构建现有资源也不需要重新执行 Blender 烘焙。
+Windows 和 Linux 各有一个构建入口，默认都会先编译当前桌面平台的 GDExtension 和 Android ARM64 扩展，再执行相同的 APK 后处理：
 
-## 1. 准备工具链
+- Windows：[build_pico_apk.ps1](../tools/build_pico_apk.ps1)（PowerShell 7）
+- Linux：[build_pico_apk.sh](../tools/build_pico_apk.sh)（Bash）
+
+运行已构建应用不需要本页的 Android 工具链；原生无头测试只需要当前桌面平台的扩展。构建现有资源不需要重新执行 Blender 烘焙。
+
+## 1. 公共准备
+
+### 1.1 签名材料
+
+在 `build/keystore/keystore.properties` 中配置 release key（该目录被 Git 忽略，不要提交实际凭据）：
+
+```properties
+storeFile=C:/path/to/release.keystore
+storePassword=your-local-password
+keyAlias=your-alias
+```
+
+`keyPassword` 可选；省略时使用 `storePassword`。Windows 脚本直接使用 `storeFile`，Linux 脚本会把 `C:\...` 路径映射到 `build/keystore/` 下的同名文件；如果 keystore 在其他位置，建议在 Linux 上把 `storeFile` 改成绝对 Unix 路径。更换签名 key 会导致已安装应用无法原地升级，必须使用原 key 或卸载旧包。
+
+### 1.2 apktool 与 PICO loader
+
+两个构建入口都需要：
+
+- apktool **3.0.3**：Windows 放在 `.tools/apktool.jar`；Linux 放在 `.tools/apktool/apktool.jar`（也可用 `--apktool` 指定）。
+- PICO OpenXR loader：`.tools/pico-openxr/libopenxr_loader.so`，必须是 Android ARM64 版本。当前 manifest 的 SDK 编码为 `5110`，替换 loader 时需与 PICO 设备/OpenXR SDK 版本核对。
+
+这些二进制不随 Git 仓库提交，迁移构建机时需要重新准备可信版本。
+
+### 1.3 Godot 版本与 Android 模板
+
+必须使用 **Godot 4.7.2 stable** 和同一版本的 export templates。Android release 模板至少包含：
+
+- `.tools/export_templates/android_release.apk`（Windows 脚本使用），或
+- `~/.local/share/godot/export_templates/4.7.2.stable/android_release.apk`（Linux 脚本会自动发现并链接到项目内）。
+
+`export_presets.cfg` 的目标配置为 OpenXR、`arm64-v8a`、包名 `com.miragevr.tt`、版本 `1.0.0` / code `1`，渲染器由项目 `.mobile` 覆盖选择 Compatibility；物理 profile JSON 会包含在 APK 中，Rust 源码与构建缓存排除。
+
+## 2. Windows 构建
+
+### 2.1 依赖
 
 | 组件 | 版本 / 位置 | 准备方式 |
 | --- | --- | --- |
-| Godot | 4.7.2 stable；默认 `.tools/godot/Godot_v4.7.2-stable_win64_console.exe` | 从 Godot 官方发行获取匹配版本；也可用 `-Godot` 指定安装路径 |
-| Android release 模板 | `.tools/export_templates/android_release.apk` | 从相同 Godot 版本的 export templates 包获取；调试时另放 `android_debug.apk` |
-| Android SDK | 默认 `%LOCALAPPDATA%/Android/Sdk` | 安装 platform-tools、目标 Android platform 和 build-tools 36.0.0；可用 `-AndroidSdk` / `-BuildToolsVersion` 覆盖 |
-| Java | Android Studio JBR 或兼容的 JDK | 默认采用 `JAVA_HOME`，未设置时使用 Windows 常见 Android Studio JBR 路径；可用 `-JavaHome` 覆盖 |
+| Godot | 4.7.2 stable；默认 `.tools/godot/Godot_v4.7.2-stable_win64_console.exe` | 从 Godot 官方发行获取匹配版本；也可用 `-Godot` 指定 |
+| Android release 模板 | `.tools/export_templates/android_release.apk` | 从相同 Godot 版本的 export templates 包获取 |
+| Android SDK | 默认 `%LOCALAPPDATA%\Android\Sdk` | 安装 platform-tools、Android platform 和 build-tools 36.0.0；可用 `-AndroidSdk` 覆盖 |
+| Java | Android Studio JBR 或兼容 JDK | 默认 `JAVA_HOME`，否则使用 Windows 常见 Android Studio JBR 路径；可用 `-JavaHome` 覆盖 |
 | apktool | 3.0.3，`.tools/apktool.jar` | 从 apktool 官方发行获取 |
-| PICO OpenXR loader | `.tools/pico-openxr/libopenxr_loader.so` | 从适用的 PICO OpenXR SDK 获取 arm64 loader；当前 manifest SDK 编码为 5110，需与设备及 SDK 版本核对 |
-| 签名材料 | `build/keystore/` | 使用自己的 release keystore，并按下文建立本地配置 |
+| PICO OpenXR loader | `.tools/pico-openxr/libopenxr_loader.so` | 从适用的 PICO OpenXR SDK 获取 ARM64 loader |
+| Python | 3；默认 `python` | 构建 Rust 原生库的跨平台入口；可用 `-Python` 指定 |
+| Rust / MSVC | Rust 1.94.0、MSVC C++ Build Tools | 安装 `x86_64-pc-windows-msvc` 与 `aarch64-linux-android` target；建议在 Developer PowerShell 中构建 |
+| Android NDK | r27 或更新版本 | 使用 `-AndroidNdk` / `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT`；未指定时在 SDK 的 `ndk` 目录查找最新版本 |
 | PowerShell | 7 | 使用 `pwsh` 执行构建脚本 |
 
-以上二进制依赖不随 Git 仓库提交；迁移构建机时需要重新安装或复制可信工具链。`android_source.zip` 只用于另行开发的 Gradle 构建，不是此脚本的依赖。
+### 2.2 首次配置
 
-[export_presets.cfg](../export_presets.cfg) 的模板位置使用 `res://.tools/export_templates/` 相对路径。Android 为 OpenXR、`arm64-v8a`、包名 `com.miragevr.tt`、版本 `1.0.0` / code `1`，渲染器由项目 `.mobile` 覆盖选择 Compatibility。
-
-### 配置 Godot 的 Android SDK / Java SDK
-
-构建脚本使用独立的 `.tools/godot_appdata` 保存本机 Godot 编辑器配置。首次在新机器准备时，以相同配置目录启动编辑器：
+安装 Rust targets、构建并测试 Windows 编辑器使用的原生扩展，然后导入资源：
 
 ```powershell
-$godot = '你的 Godot 4.7.2 可执行文件路径'
+rustup target add x86_64-pc-windows-msvc aarch64-linux-android --toolchain 1.94.0
+python ./scripts/build_native_physics.py windows --arch x86_64 --test
+
+$godot = '.\.tools\godot\Godot_v4.7.2-stable_win64_console.exe'
+& $godot --headless --editor --import --xr-mode off --path .
+```
+
+首次使用新的构建机时，还需在独立的 Godot 配置目录中填写 Android SDK / Java SDK 路径：
+
+```powershell
+$godot = '.\.tools\godot\Godot_v4.7.2-stable_win64_console.exe'
 $previousAppData = $env:APPDATA
 try {
     $env:APPDATA = Join-Path $PWD '.tools/godot_appdata'
@@ -36,31 +83,15 @@ try {
 }
 ```
 
-在 Editor Settings → Export → Android 中设置 **Android SDK Path** 与 **Java SDK Path**，关闭编辑器后确认 `.tools/godot_appdata/Godot/editor_settings-4.7.tres` 已生成。构建参数与编辑器中填写的 SDK / JDK 路径应一致；仅传命令行参数不会改写该编辑器配置。
+在 Editor Settings → Export → Android 中设置 **Android SDK Path** 和 **Java SDK Path**，关闭编辑器后确认 `.tools/godot_appdata/Godot/editor_settings-4.7.tres` 已生成。命令行参数 `-AndroidSdk` / `-JavaHome` 不会自动改写这份编辑器配置，二者应保持一致。
 
-### 配置 release 签名
-
-在 `build/keystore/keystore.properties` 中写入以下本机内容（占位值需自行替换，不要提交实际凭据）：
-
-```properties
-storeFile=C:/path/to/release.keystore
-keyAlias=your-alias
-storePassword=your-local-password
-```
-
-当前脚本按密钥与 keystore 使用相同密码的方式签名。保留已有应用签名材料的备份；密钥与密码文件已被 Git 忽略。
-
-## 2. 执行构建
-
-先导入现有资源，再在独立 PowerShell 进程中构建，避免构建脚本设置的环境变量影响当前终端：
+### 2.3 执行构建
 
 ```powershell
-$godot = '.\.tools\godot\Godot_v4.7.2-stable_win64_console.exe'
-& $godot --headless --editor --import --xr-mode off --path .
 pwsh -File ./tools/build_pico_apk.ps1
 ```
 
-也可指定工具安装位置和输出名：
+指定工具位置和输出名：
 
 ```powershell
 pwsh -File ./tools/build_pico_apk.ps1 `
@@ -68,30 +99,133 @@ pwsh -File ./tools/build_pico_apk.ps1 `
     -JavaHome 'C:/Program Files/Android/Android Studio/jbr' `
     -AndroidSdk 'C:/Android/Sdk' `
     -BuildToolsVersion '36.0.0' `
+    -AndroidNdk 'C:/Android/Sdk/ndk/27.2.12479018' `
     -OutputName 'PingPongVR-1.0.0-pico-release.apk'
 ```
 
-[构建脚本](../tools/build_pico_apk.ps1)会先检查必要文件，再依次执行：
+可选参数：`-KeepOptionalLinearAtlases` 保留大型线性 EXR 图集。脚本会检查必要文件，缺少原生工具链、模板、apktool、PICO loader 或签名材料时直接失败，不会静默生成回退 APK。
 
-1. 读取本地签名配置，使用 Godot `--export-release Android` 生成基础 APK。
-2. 用 apktool 解码，添加 `pvr.app.type=vr`、`pvr.sdk.version=Godot OpenXR 4.7.2`、`pxr.sdk.version_code=5110`。
-3. 将 PICO loader 复制到 APK 的 `lib/arm64-v8a/libopenxr_loader.so`。
-4. 默认移除可选线性 EXR 的导入产物，保留正常运行使用的 AgX PNG 图集。
-5. 用 apktool 重打包、zipalign 对齐、apksigner 签名并验证，最后生成 SHA-256。
+### 2.4 脚本流程
 
-中间文件写入 `build/`，最终 APK、可选 `.idsig` 和 `.sha256` 写入 `dist/`。目录均不提交；不要将清理 `build/` 等同于删除其中的签名密钥。
+1. 构建并测试 Windows x86_64 扩展，再用 NDK 编译 Android ARM64 扩展。
+2. 读取本地签名配置，使用 Godot `--export-release Android` 生成基础 APK。
+3. 用 apktool 解码，添加 `pvr.app.type=vr`、`pvr.sdk.version=Godot OpenXR 4.7.2`、`pxr.sdk.version_code=5110`。
+4. 将 PICO loader 复制到 APK 的 `lib/arm64-v8a/libopenxr_loader.so`。
+5. 默认移除可选线性 EXR 的导入产物，保留正常运行使用的 AgX PNG 图集。
+6. 用 apktool 重打包、zipalign 对齐、apksigner 签名并验证，最后生成 SHA-256。
 
-### 包含线性图集的诊断包
+中间文件写入 `build/`，最终 APK、可选 `.idsig` 和 `.sha256` 写入 `dist/`。两个目录都不提交；不要将清理 `build/` 等同于删除其中的签名密钥。
 
-```powershell
-pwsh -File ./tools/build_pico_apk.ps1 -KeepOptionalLinearAtlases
+## 3. Linux 构建
+
+### 3.1 依赖
+
+| 组件 | 版本 / 位置 | 准备方式 |
+| --- | --- | --- |
+| Godot | 4.7.2 stable；默认 `godot` 或 `.tools/godot/Godot_v4.7.2-stable_linux.x86_64` | 用 `--godot` 指定 |
+| Android release 模板 | `~/.local/share/godot/export_templates/4.7.2.stable/android_release.apk` | 安装匹配版本的 export templates；脚本也会检查 `.tools/export_templates/` 并自动链接 |
+| Android SDK | `ANDROID_HOME` / `ANDROID_SDK_ROOT`，默认 `~/Android/Sdk` | 安装 platform-tools、Android platform 和 build-tools 36.0.0；可用 `--android-sdk` 覆盖 |
+| Java | Android Studio JBR 或兼容 JDK | 设置 `JAVA_HOME`，或用 `--java-home` 指定 |
+| apktool | 3.0.3，`.tools/apktool/apktool.jar` | 从 apktool 官方发行获取；也可用 `--apktool` |
+| PICO OpenXR loader | `.tools/pico-openxr/libopenxr_loader.so` | 从适用的 PICO OpenXR SDK 获取 ARM64 loader；可用 `--pico-loader` |
+| Python | 3；默认 `python3` | 构建 Rust 原生库；可用 `--python` |
+| Rust | 1.94.0 + `aarch64-linux-android` target | 见下方安装命令；支持项目内 `.rustup-home` |
+| Android NDK | r27 或更新版本 | 设置 `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` 或用 `--android-ndk`；未指定时使用 SDK 的 `ndk` 最新版 |
+| Shell | Bash 4+ | 执行 `tools/build_pico_apk.sh` |
+
+### 3.2 首次配置
+
+安装 Rust Android target（项目 `rust/rust-toolchain.toml` 选择 1.94.0）：
+
+```sh
+rustup target add aarch64-linux-android --toolchain 1.94.0
 ```
 
-默认显示使用 `cycles_hall_agx.png` 与 `cycles_table_agx.png`，线性 EXR 用于 `--linear-atlas` 验证。移除 EXR 导入产物后仍保留其导入描述；因此正式包不要启用依赖这些 EXR 的线性验证路径。包体大小以每次实际输出为准，旧版测量不可作为当前包大小结论。
+如果 `~/.rustup` 不可写，可以把工具链放到项目内；脚本会自动优先使用 `.rustup-home`：
 
-## 3. 验证与安装
+```sh
+export RUSTUP_HOME="$PWD/.rustup-home"
+export CARGO_HOME="$PWD/.cargo-cache"
+rustup toolchain install 1.94.0 --profile minimal --target aarch64-linux-android
+```
 
-脚本已检查签名和生成哈希；必要时进一步核对：
+设置 Android SDK、NDK 与 Java：
+
+```sh
+export JAVA_HOME=/path/to/android-studio/jbr
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+```
+
+准备 apktool 和 PICO loader：
+
+```sh
+mkdir -p .tools/apktool .tools/pico-openxr
+curl -L -o .tools/apktool/apktool.jar \
+  https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
+cp /path/to/pico-openxr/libopenxr_loader.so .tools/pico-openxr/
+```
+
+确认 Godot 模板存在；如果使用编辑器下载的模板，通常位于：
+
+```sh
+ls "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_release.apk"
+```
+
+Linux 脚本会创建项目内的 `.godot_localappdata` / `.godot_appdata`，自动写入 Android SDK、Java SDK 和调试 keystore 设置，并自动链接 export templates；不需要手工改用户级 Godot 配置。
+
+### 3.3 执行构建
+
+```sh
+./tools/build_pico_apk.sh
+```
+
+指定工具位置和输出名：
+
+```sh
+./tools/build_pico_apk.sh \
+  --godot /usr/bin/godot \
+  --java-home "$JAVA_HOME" \
+  --android-sdk "$ANDROID_HOME" \
+  --android-ndk "$ANDROID_NDK_HOME" \
+  --build-tools-version 36.0.0 \
+  --output-name PingPongVR-1.0.0-pico-release.apk
+```
+
+可选参数：
+
+- `--skip-host-build`：跳过 Linux 编辑器扩展及其核心测试；只有已构建过当前平台扩展时才使用。
+- `--keep-optional-linear-atlases`：保留大型线性 EXR 图集，用于 `--linear-atlas` 诊断。
+- `--apktool`、`--pico-loader`、`--python`：覆盖对应工具路径。
+
+脚本会先运行 `scripts/build_native_physics.py linux --arch x86_64 --test`（ARM64 主机自动使用 `arm64`），再编译 Android ARM64 扩展；缺少 Rust target、NDK、模板、apktool、loader 或签名配置时会明确失败。
+
+### 3.4 脚本流程
+
+1. 构建并测试 Linux 主机 GDExtension，再用 NDK 编译 Android ARM64 扩展。
+2. 用项目内 XDG 配置和 release key 调用 Godot `--export-release Android`。
+3. 用 apktool 解码并写入 PICO manifest 元数据。
+4. 复制 PICO OpenXR loader。
+5. 默认删除 `cycles_*.exr-*.ctex` 线性图集。
+6. 重打包、zipalign、apksigner 签名、验证并生成 `.sha256`。
+
+`build/` 和 `dist/` 会创建 `.gdignore`，避免 Godot 把上一次解码出来的 APK 内容当作项目资源扫描；导出预设也排除了 `build/`、`dist/`、`.tools/` 和原生库路径。这样重复构建不会出现同一个 `.so` 被打包两次的错误。
+
+### 3.5 输出
+
+最终文件位于 `dist/`：
+
+- `PingPongVR-1.0.0-pico-release.apk`
+- `PingPongVR-1.0.0-pico-release.apk.sha256`
+- 可选 `.idsig`
+
+`build/` 保留基础 APK、apktool 工作目录和签名中间文件；这些都属于本地产物。
+
+## 4. 验证与安装
+
+确认包名、版本、`arm64-v8a`、PICO / OpenXR 元数据和签名证书，再安装到头显。
+
+Windows：
 
 ```powershell
 $sdkTools = Join-Path $env:LOCALAPPDATA 'Android/Sdk/build-tools/36.0.0'
@@ -100,15 +234,46 @@ $apk = './dist/PingPongVR-1.0.0-pico-release.apk'
 & "$sdkTools/zipalign.exe" -c -p 4 $apk
 & "$sdkTools/aapt2.exe" dump badging $apk
 Get-FileHash $apk -Algorithm SHA256
-
 adb install -r $apk
 ```
 
-确认包名、版本、`arm64-v8a`、OpenXR / PICO 元数据与预期一致，再进行头显运行验收。如果旧应用由其他密钥签名，应使用原签名重新构建，或在接受丢失旧应用数据的前提下卸载旧包后安装；`adb install -r -d` 不能绕过签名不一致。
+Linux：
 
-## 4. 常见问题
+```sh
+BT="$ANDROID_HOME/build-tools/36.0.0"
+APK=./dist/PingPongVR-1.0.0-pico-release.apk
+"$BT/apksigner" verify --print-certs --verbose "$APK"
+"$BT/zipalign" -c -p 4 "$APK"
+"$BT/aapt2" dump badging "$APK"
+sha256sum "$APK"
+adb install -r "$APK"
+```
 
-- **缺少工具或配置文件**：按错误路径准备依赖；尤其注意相同 Godot 版本的模板和隔离配置目录中的 SDK / JDK 设置。
-- **导出后静态资源缺失**：先运行资源导入，检查模型、AgX 图集与 `.import` 设置是否配套；开发工具和测试资源已由导出过滤排除。
-- **PICO 启动失败**：检查 loader 的架构 / SDK 兼容性、manifest 元数据、设备 OpenXR runtime 和系统日志。
-- **性能与预期不符**：确认设备没有残留 `performance.json` 覆盖，按[性能文档](performance.md)重新采样。请求 90 Hz 不代表稳定 90 FPS。
+如果旧应用由其他密钥签名，应使用原签名重新构建，或在接受丢失旧应用数据的前提下卸载旧包后安装；`adb install -r -d` 不能绕过签名不一致。
+
+## 5. 可选诊断包
+
+默认包使用 `cycles_hall_agx.png` 与 `cycles_table_agx.png`，会删除只用于 `--linear-atlas` 验证的线性 EXR 导入产物，以减小 APK 体积。
+
+Windows：
+
+```powershell
+pwsh -File ./tools/build_pico_apk.ps1 -KeepOptionalLinearAtlases
+```
+
+Linux：
+
+```sh
+./tools/build_pico_apk.sh --keep-optional-linear-atlases
+```
+
+正式包不要启用依赖这些 EXR 的线性验证路径；包体大小以每次实际输出为准。
+
+## 6. 常见问题
+
+- **缺少工具或配置**：按错误路径准备依赖，尤其确认 Godot 4.7.2 模板、Android SDK/build-tools、NDK、JDK、apktool 和 PICO loader 的架构/版本。
+- **Godot 模板找不到**：Linux 检查 `~/.local/share/godot/export_templates/4.7.2.stable/`；Windows 检查预设里的 `.tools/export_templates/android_release.apk`。
+- **重复 `.so` / `Multiple ZIP entries`**：使用脚本生成的 `build/.gdignore` 和当前导出预设；如果手工在 `build/` 解码过 APK，确保 `build/.gdignore` 存在，删除 `.godot/extension_list.cfg` 中指向 `res://build/` 的旧项后重新导入。
+- **签名失败或路径找不到**：Windows 的 `storeFile=C:\...` 在 Linux 会被映射为 `build/keystore/` 下的同名文件；自定义 keystore 请改成实际 Unix 路径。密码和 keyAlias 必须与证书匹配。
+- **PICO 启动失败**：检查 `libopenxr_loader.so` 的 ARM64 架构、SDK 编码、manifest 的 `pvr.*` 元数据和设备 OpenXR runtime。
+- **性能与预期不符**：先确认设备没有残留 `performance.json` 覆盖，按[性能文档](performance.md)重新采样；请求 90 Hz 不代表稳定 90 FPS。

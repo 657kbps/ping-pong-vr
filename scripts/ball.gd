@@ -10,7 +10,16 @@ signal launched(world_position: Vector3)
 signal released(world_position: Vector3)
 signal left_play_area(world_position: Vector3)
 
+# Trail hue follows the sampled ball speed: slow stays white, rally pace turns
+# blue, and smashes approach red. Alpha stays low so the ribbon remains subtle.
 const TRAIL_MAX_POINTS := 14
+const TRAIL_MIN_SPEED := 1.8
+const TRAIL_BLUE_SPEED := 16.0
+const TRAIL_RED_SPEED := 32.0
+const TRAIL_SLOW_COLOR := Color(1.0, 1.0, 1.0)
+const TRAIL_BLUE_COLOR := Color(0.35, 0.62, 1.0)
+const TRAIL_RED_COLOR := Color(1.0, 0.30, 0.26)
+const TRAIL_MAX_ALPHA := 0.20
 const SHADOW_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled;
@@ -89,6 +98,7 @@ var last_table_normal := Vector3.ZERO
 var last_table_position := Vector3.ZERO
 var _table_contacts: Dictionary = {}
 var _trail_points: Array = []
+var _trail_speeds: Array = []
 var _trail_mesh: ImmediateMesh
 var _trail_instance: MeshInstance3D
 var _trail_material: StandardMaterial3D
@@ -97,6 +107,14 @@ var _ball_material: StandardMaterial3D
 var _shadow: MeshInstance3D
 var _shadow_material: ShaderMaterial
 var _soft_nets: Array = []
+var _table_bodies: Array = []
+var _native_ball: Variant = null
+var _native_full := false
+var _native_prediction: Dictionary = {}
+var _telemetry_tick := 0
+var _telemetry_segment := 0
+var _collision_capture_enabled := false
+var _collision_capture_profile := ""
 
 
 func _ready() -> void:
@@ -109,7 +127,7 @@ func _ready() -> void:
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	linear_damp = 0.0
-	angular_damp = GameConstants.SPIN_DECAY
+	angular_damp = float(NativePhysics.value("spin_decay", GameConstants.SPIN_DECAY))
 	collision_layer = 2
 	collision_mask = 4 | 8 | 16 | 32 | 64
 	can_sleep = false
@@ -140,6 +158,19 @@ func _ready() -> void:
 	body_entered.connect(_on_body_entered)
 	freeze = true
 	visible = false
+	if NativePhysics.available() and ClassDB.class_exists("RustBallKernel") and NativePhysics.ball_backend() != "jolt":
+		_native_ball = ClassDB.instantiate("RustBallKernel")
+		_native_full = NativePhysics.ball_backend() == "native"
+		# Dedicated ball state moves explicitly; Jolt still drives held bats and
+		# supplies the geometry queries used by their tracking correction.
+		if _native_full:
+			collision_mask = 0
+			freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+			process_physics_priority = 10
+		else:
+			custom_integrator = true
+	_setup_physics_telemetry()
+	_collision_capture_enabled = PhysicsTelemetry.enabled() and bool(ProjectSettings.get_setting("physics/telemetry/collision_capture", false))
 
 
 func set_paddles(values: Array) -> void:
@@ -164,10 +195,13 @@ func set_simulation_enabled(value: bool) -> void:
 
 
 func _update_freeze() -> void:
-	freeze = not simulation_enabled or not active or held or grabbed
+	freeze = _native_full or not simulation_enabled or not active or held or grabbed
 
 
 func _reset_ball_tracking() -> void:
+	if _native_ball != null:
+		_native_ball.reset()
+	_native_prediction.clear()
 	last_hit_by = null
 	last_hit_side = 0
 	rally_hits = 0
@@ -188,6 +222,7 @@ func _reset_ball_tracking() -> void:
 	last_contact_position = Vector3.ZERO
 	_last_contact_impulse = Vector3.ZERO
 	_trail_points.clear()
+	_trail_speeds.clear()
 	_update_trail()
 
 
@@ -335,6 +370,7 @@ func hide_ball() -> void:
 	velocity = Vector3.ZERO
 	spin = Vector3.ZERO
 	_trail_points.clear()
+	_trail_speeds.clear()
 	_update_trail()
 	_update_freeze()
 	_update_shadow()
@@ -356,9 +392,15 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if simulation_enabled and active and not held and not grabbed:
 		# Use this step's velocity, including the last contact result. Applying
 		# forces in _physics_process sampled an older velocity across bounces.
-		var acceleration := GameConstants.air_acceleration(state.linear_velocity,
-				state.angular_velocity) - GameConstants.GRAVITY
-		state.apply_central_force(acceleration * mass)
+		if _native_ball != null and not _native_full:
+			var flight: Dictionary = _native_ball.flight_velocity(state.linear_velocity,
+					state.angular_velocity, state.step, gravity_scale, NativePhysics.profile_json())
+			state.linear_velocity = flight["velocity"]
+			state.angular_velocity = flight["spin"]
+		else:
+			var acceleration := GameConstants.air_acceleration(state.linear_velocity,
+					state.angular_velocity) - GameConstants.GRAVITY
+			state.apply_central_force(acceleration * mass)
 		state.linear_velocity = state.linear_velocity.limit_length(GameConstants.BALL_MAX_SPEED)
 		state.angular_velocity = GameConstants.limit_spin(state.angular_velocity)
 		# The net is a deformable cloth, not a rigid wall. Resolve its swept
@@ -441,7 +483,13 @@ func _refresh_paddle_contact_episodes() -> void:
 func _physics_process(_delta: float) -> void:
 	if not simulation_enabled or not active or held or grabbed:
 		return
+	var started := Time.get_ticks_usec()
 	_refresh_paddle_contact_episodes()
+	if _native_full and is_physics_processing():
+		_step_native_ball(_delta)
+		_sample_trail_points()
+		_check_play_area()
+		return
 
 	# An initial speculative overlap can precede the actual strike. Jolt
 	# then keeps the pair touching and sends no second body_entered event.
@@ -452,6 +500,7 @@ func _physics_process(_delta: float) -> void:
 	_last_velocity = velocity
 	# Set material before the next contact solve using relative NORMAL
 	# speed. Tangential brushing creates spin through friction, not bounce.
+	_sync_jolt_profile()
 	for paddle in paddles:
 		if is_instance_valid(paddle):
 			paddle.prepare_rubber_contact(velocity, global_position)
@@ -459,12 +508,288 @@ func _physics_process(_delta: float) -> void:
 	# frame in _process. Physics can run multiple times before one draw.
 	_sample_trail_points()
 
+	_check_play_area()
+	if PhysicsTelemetry.enabled():
+		PhysicsTelemetry.record("physics_timing", {"duration_us": Time.get_ticks_usec() - started, "backend": "jolt"})
+		_record_trajectory_sample()
+
+
+func _sync_jolt_profile() -> void:
+	var decay := float(NativePhysics.value("spin_decay", GameConstants.SPIN_DECAY))
+	if angular_damp != decay:
+		angular_damp = decay
+	if _table_bodies.is_empty():
+		_table_bodies = get_tree().get_nodes_in_group("table")
+	var coefficients := GameConstants.table_coefficients(absf(velocity.y))
+	for body in _table_bodies:
+		if is_instance_valid(body) and body is StaticBody3D:
+			var material: PhysicsMaterial = body.physics_material_override
+			if material != null:
+				if not is_equal_approx(material.bounce, coefficients.x):
+					material.bounce = coefficients.x
+				if not is_equal_approx(material.friction, coefficients.y):
+					material.friction = coefficients.y
+
+
+func _check_play_area() -> void:
 	if absf(global_position.x) > GameConstants.ROOM_HALF_X + 2.0 \
 			or absf(global_position.z) > GameConstants.ROOM_HALF_Z + 2.0 \
 			or global_position.y < -2.0:
 		active = false
 		_update_freeze()
 		left_play_area.emit(global_position)
+
+
+func _step_native_ball(delta: float) -> void:
+	var started := Time.get_ticks_usec()
+	var motions: Array[Dictionary] = []
+	var by_id: Dictionary = {}
+	var active_paddles: Array = paddles if not paddles.is_empty() else get_tree().get_nodes_in_group("paddle")
+	for paddle in active_paddles:
+		if not is_instance_valid(paddle) or not paddle.collision_enabled:
+			continue
+		var pose: Transform3D = paddle.global_transform
+		var angular: Vector3 = paddle._commanded_angular_velocity
+		var bat_center_of_mass: Vector3 = pose * paddle._local_center_of_mass
+		var linear: Vector3 = paddle._commanded_linear_velocity
+		# Geometry follows the physics bat. Only measured/commanded velocity
+		# powers impact; capture records target and visual poses separately.
+		if paddle._tracked_motion:
+			linear = paddle._tracked_linear + paddle._tracked_angular.cross(pose.basis * paddle._local_center_of_mass)
+			angular = paddle._tracked_angular
+		var end_pose := pose
+		end_pose.origin += linear * delta
+		if angular.length() > 0.00001:
+			end_pose.basis = Basis(angular.normalized(), angular.length() * delta) * pose.basis
+			end_pose.origin += pose.basis * paddle._local_center_of_mass - end_pose.basis * paddle._local_center_of_mass
+		motions.append({"id": paddle.get_instance_id(), "origin": pose.origin,
+			"end_origin": end_pose.origin, "rotation": pose.basis.get_rotation_quaternion(),
+			"end_rotation": end_pose.basis.get_rotation_quaternion(), "velocity": linear,
+			"angular_velocity": angular, "center_of_mass": bat_center_of_mass,
+			"front": paddle.front_rubber, "back": paddle.back_rubber})
+		by_id[paddle.get_instance_id()] = paddle
+	var native_nets: Array = []
+	var net_transforms: Array[Transform3D] = []
+	var net_nodes: Array = []
+	for net in _soft_net_nodes():
+		if is_instance_valid(net) and net.has_method("native_solver"):
+			net.prepare_native_ball(global_position, global_position + velocity * delta)
+			var solver: Variant = net.native_solver()
+			if solver != null:
+				native_nets.append(solver)
+				net_transforms.append(net.global_transform)
+				net_nodes.append(net)
+	var capture_tick := _collision_capture_enabled and _collision_is_near_paddle(active_paddles, delta)
+	var capture_inputs: Dictionary = {}
+	if _collision_capture_enabled and _native_ball.has_method("set_collision_capture"):
+		_native_ball.set_collision_capture(capture_tick)
+	if capture_tick:
+		capture_inputs = _collision_tick_inputs(active_paddles, motions, delta)
+	var result: Dictionary = _native_ball.step_ball(global_position, velocity, spin, delta,
+			gravity_scale, NativePhysics.profile_json(), motions, native_nets, net_transforms)
+	if not bool(result.get("valid", false)):
+		if capture_tick:
+			_record_collision_tick(capture_inputs, result)
+		return
+	var net_cursor := 0
+	for event in result["events"]:
+		velocity = event["velocity"]
+		spin = event["spin"]
+		global_position = Vector3(event["position"]) + Vector3(event["normal"]) * GameConstants.BALL_RADIUS
+		if str(event["kind"]) == "net" and net_cursor < result["net_events"].size():
+			var net_event: Dictionary = result["net_events"][net_cursor]
+			net_cursor += 1
+			var net_index := int(net_event["index"])
+			if net_index < net_nodes.size():
+				net_nodes[net_index].consume_native_contact(self, net_event["position"], net_event["speed"])
+		_dispatch_native_contact(event, by_id)
+		if not active or held or grabbed or not simulation_enabled:
+			break
+	if active and not held and not grabbed and simulation_enabled:
+		global_position = result["position"]
+		velocity = result["velocity"]
+		spin = result["spin"]
+	_last_velocity = velocity
+	_last_spin = spin
+	if capture_tick:
+		_record_collision_tick(capture_inputs, result)
+	if PhysicsTelemetry.enabled():
+		PhysicsTelemetry.record("physics_timing", {"duration_us": Time.get_ticks_usec() - started, "backend": "rust"})
+		_record_trajectory_sample()
+
+
+func _collision_is_near_paddle(values: Array, delta: float) -> bool:
+	var reach := 0.45 + velocity.length() * delta
+	for paddle in values:
+		if is_instance_valid(paddle) and global_position.distance_to(paddle.get_blade_global_position()) <= reach:
+			return true
+	return false
+
+
+static func _collision_pose(pose: Transform3D) -> Dictionary:
+	var pose_rotation := pose.basis.get_rotation_quaternion()
+	return {"origin": pose.origin, "rotation_xyzw": [pose_rotation.x, pose_rotation.y, pose_rotation.z, pose_rotation.w]}
+
+
+func _collision_tick_inputs(values: Array, motions: Array[Dictionary], delta: float) -> Dictionary:
+	var profile_text := NativePhysics.profile_json()
+	if profile_text != _collision_capture_profile:
+		_collision_capture_profile = profile_text
+		PhysicsTelemetry.record("collision_profile", {"profile_json": profile_text,
+			"ball_radius_m": GameConstants.BALL_RADIUS, "blade_radius_m": GameConstants.PADDLE_RADIUS + 0.002,
+			"blade_offset_m": GameConstants.PADDLE_BLADE_OFFSET, "blade_half_thickness_m": GameConstants.PADDLE_HALF_THICKNESS,
+			"capture_radius_m": 0.45, "pose_rotation_order": "xyzw", "replay_scope": "ball/paddle; cloth state excluded"})
+	var motion_records: Array[Dictionary] = []
+	for motion in motions:
+		var item := motion.duplicate(true)
+		for key in ["rotation", "end_rotation"]:
+			var motion_rotation: Quaternion = item[key]
+			item[key] = [motion_rotation.x, motion_rotation.y, motion_rotation.z, motion_rotation.w]
+		motion_records.append(item)
+	var tracking: Array[Dictionary] = []
+	for paddle in values:
+		if not is_instance_valid(paddle):
+			continue
+		var visual_pose: Transform3D = paddle._visual_root.global_transform if is_instance_valid(paddle._visual_root) else paddle.global_transform
+		tracking.append({"id": paddle.get_instance_id(), "controlled_by": paddle.controlled_by,
+			"collision_enabled": paddle.collision_enabled, "tracked_motion": paddle._tracked_motion,
+			"physics_pose": _collision_pose(paddle.global_transform), "target_pose": _collision_pose(paddle._target_transform),
+			"visual_pose": _collision_pose(visual_pose), "solver_start_pose": _collision_pose(paddle.diagnostic_solver_start),
+			"solver_reconciled_pose": _collision_pose(paddle.diagnostic_solver_reconciled),
+			"target_sample_us": paddle.diagnostic_target_us, "target_physics_frame": paddle.diagnostic_target_frame,
+			"visual_sample_us": paddle.diagnostic_visual_us, "solver_sample_us": paddle.diagnostic_solver_us,
+			"solver_physics_frame": paddle.diagnostic_solver_frame, "local_center_of_mass": paddle._local_center_of_mass,
+			"tracked_grip_velocity": paddle._tracked_linear, "tracked_angular_velocity": paddle._tracked_angular,
+			"commanded_com_velocity": paddle._commanded_linear_velocity, "commanded_angular_velocity": paddle._commanded_angular_velocity,
+			"engine_com_velocity": paddle.linear_velocity, "engine_angular_velocity": paddle.angular_velocity,
+			"tracking_position_error_m": paddle.tracking_position_error, "tracking_angle_error_rad": paddle.tracking_angle_error})
+	return {"sample_us": Time.get_ticks_usec(), "physics_frame": Engine.get_physics_frames(), "ball_id": get_instance_id(), "launch_id": _telemetry_tick,
+		"trajectory_segment": _telemetry_segment, "backend": "native", "dt_s": delta, "gravity_scale": gravity_scale,
+		"profile_id": NativePhysics.value("profile_id", "unknown"), "ball_before": {"position": global_position, "velocity": velocity, "spin": spin},
+		"paddle_motions": motion_records, "tracking": tracking}
+
+
+func _record_collision_tick(inputs: Dictionary, result: Dictionary) -> void:
+	inputs["kernel_result"] = result
+	inputs["gameplay_after"] = {"position": global_position, "velocity": velocity, "spin": spin,
+		"active": active, "held": held, "simulation_enabled": simulation_enabled}
+	PhysicsTelemetry.record("collision_tick", inputs)
+
+
+func _dispatch_native_contact(event: Dictionary, by_id: Dictionary) -> void:
+	var point: Vector3 = event["position"]
+	var normal: Vector3 = event["normal"]
+	var incoming: Vector3 = event["incoming_velocity"]
+	match str(event["kind"]):
+		"table":
+			last_table_normal = normal
+			last_table_position = point
+			var side := GameConstants.side_from_x(point.x)
+			bounces_since_hit += 1
+			last_bounce_side = side
+			if side == GameConstants.SIDE_AI:
+				ai_bounces_since_hit += 1
+			else:
+				player_bounces_since_hit += 1
+			_record_native_contact("table_bounced", event)
+			table_bounced.emit(global_position, absf(incoming.dot(normal)), side)
+		"table_edge":
+			last_table_normal = normal
+			last_table_position = point
+			table_edge_touched.emit(global_position, incoming.length(), normal)
+		"floor":
+			if absf(incoming.y) > 0.20:
+				floor_bounced.emit(global_position, absf(incoming.y))
+		"net_post":
+			notify_net_contact(point, incoming.length())
+		"paddle":
+			var paddle: Variant = by_id.get(int(event["paddle_id"]))
+			if not is_instance_valid(paddle):
+				return
+			last_contact_normal = normal
+			last_contact_position = point
+			last_contact_paddle = paddle
+			last_hit_incoming_velocity = incoming
+			last_hit_incoming_spin = event["incoming_spin"]
+			last_hit_paddle_velocity = event["paddle_velocity"]
+			last_hit_used_rubber = event["rubber"]
+			var relative := incoming + last_hit_incoming_spin.cross(-normal * GameConstants.BALL_RADIUS) - last_hit_paddle_velocity
+			last_rubber_normal_speed = maxf(-relative.dot(normal), 0.0)
+			last_rubber_tangential_speed = (relative - normal * relative.dot(normal)).length()
+			var profile: Dictionary = paddle.rubber_profile_for_normal(normal)
+			var response := GameConstants.rubber_contact(normal, incoming, last_hit_incoming_spin, last_hit_paddle_velocity, profile)
+			last_rubber_reached_limit = bool(response.get("reached_frictional_limit", false))
+			paddle.last_reached_frictional_limit = last_rubber_reached_limit
+			paddle.last_rubber_side = "front" if normal.dot(paddle.global_basis.z) >= 0.0 else "back"
+			paddle.last_rubber_profile_name = str(profile.get("name", "CUSTOM"))
+			paddle.last_surface_restitution = float(response.get("normal_restitution", 0.82))
+			paddle.last_lateral_restitution = float(profile.get("lateral_restitution", 0.6773))
+			paddle.last_throw_coefficient = float(profile.get("throw_coefficient", 1.0))
+			rally_hits += 1
+			bounces_since_hit = 0
+			player_bounces_since_hit = 0
+			ai_bounces_since_hit = 0
+			last_bounce_side = 0
+			_record_native_contact("paddle_hit", event, str(profile.get("name", "balanced")).to_lower())
+			paddle.on_ball_hit(self, global_position, normal)
+			paddle_hit.emit(paddle, global_position, last_rubber_normal_speed, normal)
+	_native_prediction.clear()
+	_telemetry_segment += 1
+
+
+func _record_native_contact(event_name: String, event: Dictionary, rubber: String = "") -> void:
+	if not PhysicsTelemetry.enabled():
+		return
+	PhysicsTelemetry.record(event_name, {"velocity_in": event["incoming_velocity"], "spin_in": event["incoming_spin"],
+		"velocity_out": event["velocity"], "spin_out": event["spin"], "normal": event["normal"],
+		"paddle_velocity": event["paddle_velocity"], "rubber": rubber, "position": event["position"]})
+	if event_name == "table_bounced" and bool(_native_prediction.get("valid", false)):
+		var predicted: Vector3 = _native_prediction["position"]
+		var actual: Vector3 = Vector3(event["position"]) + Vector3(event["normal"]) * GameConstants.BALL_RADIUS
+		PhysicsTelemetry.record("prediction_actual", {"predicted": predicted, "actual": actual,
+			"error_m": predicted.distance_to(actual), "position_convention": "ball_center", "profile": NativePhysics.profile_json()})
+
+
+func _record_trajectory_sample() -> void:
+	PhysicsTelemetry.record("trajectory_sample", {"trajectory_id": "%d:%d:%d" % [get_instance_id(), _telemetry_tick, _telemetry_segment],
+		"t": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second,
+		"position": global_position, "velocity": velocity, "spin": spin})
+	if _native_prediction.is_empty():
+		_native_prediction = Trajectory.evaluate_first_bounce(global_position, velocity, spin)
+
+
+func _setup_physics_telemetry() -> void:
+	if not PhysicsTelemetry.enabled():
+		return
+	launched.connect(func(_p): _telemetry_tick += 1)
+	released.connect(func(_p): _telemetry_tick += 1)
+	if not _native_full:
+		paddle_hit.connect(func(paddle, _position, _speed, normal):
+			PhysicsTelemetry.record("paddle_hit", {"velocity_in": last_hit_incoming_velocity,
+				"spin_in": last_hit_incoming_spin, "velocity_out": velocity, "spin_out": spin,
+				"normal": normal, "paddle_velocity": last_hit_paddle_velocity,
+				"rubber": paddle.last_rubber_profile_name.to_lower()})
+			_telemetry_segment += 1
+			_native_prediction.clear())
+		table_bounced.connect(func(_position, _speed, _side):
+			_record_native_contact("table_bounced", {"incoming_velocity": _last_velocity, "incoming_spin": _last_spin,
+				"velocity": velocity, "spin": spin, "normal": last_table_normal,
+				"paddle_velocity": Vector3.ZERO, "position": last_table_position})
+			_telemetry_segment += 1
+			_native_prediction.clear())
+		floor_bounced.connect(func(_position, _speed):
+			_telemetry_segment += 1
+			_native_prediction.clear())
+		net_touched.connect(func(_position, _speed):
+			_telemetry_segment += 1
+			_native_prediction.clear())
+		table_edge_touched.connect(func(_position, _speed, _normal):
+			_telemetry_segment += 1
+			_native_prediction.clear())
+
+
+func _exit_tree() -> void:
+	PhysicsTelemetry.flush()
 
 
 func _apply_rubber_response(paddle, contact_point: Vector3, normal: Vector3) -> bool:
@@ -675,10 +1000,8 @@ func _build_visuals() -> void:
 	_trail_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_trail_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_trail_material.vertex_color_use_as_albedo = true
-	_trail_material.albedo_color = Color(0.55, 0.76, 0.96, 1.0)
-	_trail_material.emission_enabled = true
-	_trail_material.emission = Color(0.18, 0.32, 0.52)
-	_trail_material.emission_energy_multiplier = 0.35
+	_trail_material.vertex_color_is_srgb = true
+	_trail_material.albedo_color = Color.WHITE
 
 	_trail_instance = MeshInstance3D.new()
 	_trail_instance.name = "BallTrail"
@@ -706,17 +1029,32 @@ func _build_visuals() -> void:
 
 
 func _sample_trail_points() -> void:
-	if not active or held or velocity.length() < 1.8:
+	var speed := velocity.length()
+	if not active or held or speed < TRAIL_MIN_SPEED:
 		_trail_points.clear()
+		_trail_speeds.clear()
 		return
 	if _trail_points.size() == 0:
 		_trail_points.append(global_position)
+		_trail_speeds.append(speed)
 	else:
 		var last_point: Vector3 = _trail_points[_trail_points.size() - 1]
 		if last_point.distance_to(global_position) > 0.020:
 			_trail_points.append(global_position)
+			_trail_speeds.append(speed)
 			while _trail_points.size() > TRAIL_MAX_POINTS:
 				_trail_points.remove_at(0)
+				_trail_speeds.remove_at(0)
+
+
+static func trail_color_for_speed(speed: float) -> Color:
+	if speed <= TRAIL_BLUE_SPEED:
+		var blue_blend := clampf(
+				(speed - TRAIL_MIN_SPEED) / (TRAIL_BLUE_SPEED - TRAIL_MIN_SPEED), 0.0, 1.0)
+		return TRAIL_SLOW_COLOR.lerp(TRAIL_BLUE_COLOR, blue_blend)
+	var red_blend := clampf(
+			(speed - TRAIL_BLUE_SPEED) / (TRAIL_RED_SPEED - TRAIL_BLUE_SPEED), 0.0, 1.0)
+	return TRAIL_BLUE_COLOR.lerp(TRAIL_RED_COLOR, red_blend)
 
 
 func _update_trail() -> void:
@@ -739,6 +1077,7 @@ func _update_trail() -> void:
 		camera_position = camera.global_position
 
 	_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var current_speed := velocity.length()
 	for i in range(_trail_points.size()):
 		var point: Vector3 = _trail_points[i]
 		var previous_point: Vector3 = _trail_points[maxi(i - 1, 0)]
@@ -752,10 +1091,15 @@ func _update_trail() -> void:
 			side = Vector3(0.0, 0.0, 0.01)
 		else:
 			side = side.normalized() * lerpf(0.0035, 0.009, float(i) / float(_trail_points.size() - 1))
-		var alpha := lerpf(0.0, 0.20, float(i) / float(_trail_points.size() - 1))
-		_trail_mesh.surface_set_color(Color(0.72, 0.88, 1.0, alpha))
+		var point_speed := current_speed
+		if i < _trail_speeds.size():
+			point_speed = float(_trail_speeds[i])
+		var trail_color := trail_color_for_speed(point_speed)
+		var alpha := lerpf(0.0, TRAIL_MAX_ALPHA, float(i) / float(_trail_points.size() - 1))
+		var color := Color(trail_color.r, trail_color.g, trail_color.b, alpha)
+		_trail_mesh.surface_set_color(color)
 		_trail_mesh.surface_add_vertex(point - side)
-		_trail_mesh.surface_set_color(Color(0.72, 0.88, 1.0, alpha))
+		_trail_mesh.surface_set_color(color)
 		_trail_mesh.surface_add_vertex(point + side)
 	_trail_mesh.surface_end()
 

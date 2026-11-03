@@ -1,0 +1,188 @@
+use crate::{profile::sample_curve, *};
+use serde::{Deserialize, Serialize};
+
+pub fn air_acceleration(v: DVec3, spin: DVec3, p: &PhysicsProfile) -> DVec3 {
+    let speed = v.length();
+    if speed <= 0.0001 {
+        return GRAVITY;
+    }
+    let drag = sample_curve(&p.drag_speed_points, &p.drag_speed_values, speed);
+    let spin_ratio = spin.length() * BALL_RADIUS / speed;
+    let magnus = p.magnus_coeff
+        * sample_curve(&p.magnus_speed_points, &p.magnus_speed_values, speed)
+        * (p.magnus_spin_ratio_knee / spin_ratio.max(0.0001)).clamp(p.magnus_saturation_floor, 1.0);
+    GRAVITY - v * (drag * speed) + spin.cross(v) * magnus
+}
+pub fn table_coefficients(normal_speed: f64, p: &PhysicsProfile) -> (f64, f64) {
+    if p.table_speed_points.is_empty() {
+        (p.table_restitution, p.table_friction)
+    } else {
+        (
+            sample_curve(
+                &p.table_speed_points,
+                &p.table_restitution_values,
+                normal_speed.abs(),
+            ),
+            sample_curve(
+                &p.table_speed_points,
+                &p.table_friction_values,
+                normal_speed.abs(),
+            ),
+        )
+    }
+}
+pub fn table_bounce(v: DVec3, spin: DVec3, p: &PhysicsProfile) -> (DVec3, DVec3) {
+    let (restitution, friction_coefficient) = table_coefficients(v.y.abs(), p);
+    let contact = DVec3::new(v.x, 0.0, v.z) + spin.cross(-DVec3::Y * BALL_RADIUS);
+    let mut out = DVec3::new(v.x, -v.y * restitution, v.z);
+    let mut friction = DVec3::ZERO;
+    if contact.length() > 0.0001 {
+        friction = -contact.normalize()
+            * (0.4 * contact.length()).min(friction_coefficient * (1.0 + restitution) * v.y.abs());
+        out += friction;
+    }
+    (
+        limit(out, BALL_MAX_SPEED),
+        limit(
+            spin - DVec3::Y.cross(friction) * (1.5 / BALL_RADIUS),
+            BALL_MAX_SPIN,
+        ),
+    )
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContactResult {
+    pub valid: bool,
+    pub velocity: DVec3,
+    pub spin: DVec3,
+    pub normal_speed: f64,
+    pub tangential_speed: f64,
+    pub normal_restitution: f64,
+    pub lateral_restitution: f64,
+    pub friction: f64,
+    pub contact_delta: DVec3,
+    pub reached_frictional_limit: bool,
+}
+pub fn rubber_contact(
+    normal: DVec3,
+    incoming: DVec3,
+    spin: DVec3,
+    paddle_v: DVec3,
+    rubber: &RubberProfile,
+    p: &PhysicsProfile,
+) -> (DVec3, DVec3) {
+    let r = rubber_contact_detailed(normal, incoming, spin, paddle_v, rubber, p);
+    (r.velocity, r.spin)
+}
+pub fn rubber_contact_detailed(
+    normal: DVec3,
+    incoming: DVec3,
+    spin: DVec3,
+    paddle_v: DVec3,
+    rubber: &RubberProfile,
+    p: &PhysicsProfile,
+) -> ContactResult {
+    let n = normal.normalize_or_zero();
+    let relative = incoming + spin.cross(-n * BALL_RADIUS) - paddle_v;
+    let signed = relative.dot(n);
+    let mut r = ContactResult {
+        valid: false,
+        velocity: incoming,
+        spin,
+        normal_speed: (-signed).max(0.0),
+        tangential_speed: 0.0,
+        normal_restitution: 0.0,
+        lateral_restitution: rubber.lateral_restitution,
+        friction: rubber.friction,
+        contact_delta: DVec3::ZERO,
+        reached_frictional_limit: false,
+    };
+    if signed >= -0.02 || n == DVec3::ZERO {
+        return r;
+    }
+    let restitution = rubber.restitution_at_speed
+        + (rubber.restitution_at_rest - rubber.restitution_at_speed)
+            * (-r.normal_speed / p.rubber_speed_decay).exp();
+    let tangent = relative - n * signed;
+    let delta = -tangent * (1.0 + rubber.lateral_restitution);
+    let max_delta = 2.5 * rubber.friction * (1.0 + restitution) * r.normal_speed;
+    let delta_limited = delta.clamp_length_max(max_delta);
+    let mut out = incoming + n * ((1.0 + restitution) * r.normal_speed) + delta_limited / 2.5;
+    let mut out_spin = spin - n.cross(delta_limited) * (0.6 / BALL_RADIUS);
+    if rubber.throw_coefficient > 1.0 {
+        out += n * ((rubber.throw_coefficient - 1.0) * delta_limited.length());
+    }
+    let energy = |v: DVec3, s: DVec3| {
+        0.5 * BALL_MASS * (v - paddle_v).length_squared() + 0.5 * BALL_INERTIA * s.length_squared()
+    };
+    let before = energy(incoming, spin);
+    let after = energy(out, out_spin);
+    if after > before && after > 0.0000001 {
+        let scale = (before / after).sqrt();
+        out = incoming + (out - incoming) * scale;
+        out_spin = spin + (out_spin - spin) * scale;
+    }
+    r.valid = true;
+    r.velocity = limit(out, BALL_MAX_SPEED);
+    r.spin = limit(out_spin, BALL_MAX_SPIN);
+    r.tangential_speed = tangent.length();
+    r.normal_restitution = restitution;
+    r.contact_delta = delta_limited;
+    r.reached_frictional_limit = delta.length() > max_delta;
+    r
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn air_matches_reference() {
+        let p = PhysicsProfile::default();
+        assert_eq!(air_acceleration(DVec3::ZERO, DVec3::ZERO, &p), GRAVITY);
+        let a = air_acceleration(DVec3::new(6.0, 0.0, 0.0), DVec3::ZERO, &p);
+        assert!((a.x + 4.608).abs() < 1e-12);
+    }
+    #[test]
+    fn normal_and_sliding_table() {
+        let p = PhysicsProfile::default();
+        let (v, s) = table_bounce(DVec3::new(0.0, -4.0, 0.0), DVec3::ZERO, &p);
+        assert!((v.y - 3.66).abs() < 1e-12);
+        assert_eq!(s, DVec3::ZERO);
+        let (v, s) = table_bounce(DVec3::new(10.0, -4.0, 0.0), DVec3::ZERO, &p);
+        assert!(v.x < 10.0 && s.z < 0.0);
+    }
+    #[test]
+    fn table_impact_speed_curves_interpolate_and_override_scalars() {
+        let mut p = PhysicsProfile::default();
+        p.table_speed_points = vec![0.0, 10.0];
+        p.table_restitution_values = vec![0.95, 0.75];
+        p.table_friction_values = vec![0.2, 0.4];
+        p.validate().unwrap();
+        let (e, mu) = table_coefficients(5.0, &p);
+        assert!((e - 0.85).abs() < 1e-12);
+        assert!((mu - 0.3).abs() < 1e-12);
+        let (v, _) = table_bounce(DVec3::new(0.0, -5.0, 0.0), DVec3::ZERO, &p);
+        assert!((v.y - 4.25).abs() < 1e-12);
+        p.table_restitution_values.pop();
+        assert!(p.validate().is_err());
+    }
+    #[test]
+    fn rubber_receding_and_passive() {
+        let p = PhysicsProfile::default();
+        let r = RubberProfile::default();
+        assert!(
+            !rubber_contact_detailed(DVec3::X, DVec3::X, DVec3::ZERO, DVec3::ZERO, &r, &p).valid
+        );
+        let (v, s) = rubber_contact(
+            -DVec3::X,
+            DVec3::new(8.0, 2.0, 1.0),
+            DVec3::ZERO,
+            DVec3::ZERO,
+            &r,
+            &p,
+        );
+        assert!(v.x < 0.0);
+        assert!(
+            BALL_MASS * v.length_squared() + BALL_INERTIA * s.length_squared()
+                <= BALL_MASS * 69.0 + 1e-12
+        );
+    }
+}

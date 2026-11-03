@@ -132,16 +132,18 @@ static func sample_curve(points: Array, values: Array, x: float) -> float:
 
 
 static func drag_coefficient(speed: float) -> float:
-	return sample_curve(DRAG_SPEED_POINTS, DRAG_SPEED_VALUES, maxf(speed, 0.0))
+	return sample_curve(NativePhysics.value("drag_speed_points", DRAG_SPEED_POINTS),
+			NativePhysics.value("drag_speed_values", DRAG_SPEED_VALUES), maxf(speed, 0.0))
 
 
 static func magnus_coefficient(speed: float, spin: Vector3) -> float:
-	var coefficient := MAGNUS_COEFF * sample_curve(
-			MAGNUS_SPEED_POINTS, MAGNUS_SPEED_VALUES, maxf(speed, 0.0))
+	var coefficient := float(NativePhysics.value("magnus_coeff", MAGNUS_COEFF)) * sample_curve(
+			NativePhysics.value("magnus_speed_points", MAGNUS_SPEED_POINTS),
+			NativePhysics.value("magnus_speed_values", MAGNUS_SPEED_VALUES), maxf(speed, 0.0))
 	if speed > 0.0001:
 		var spin_ratio := spin.length() * BALL_RADIUS / speed
-		coefficient *= clampf(MAGNUS_SPIN_RATIO_KNEE / maxf(spin_ratio, 0.0001),
-				MAGNUS_SATURATION_FLOOR, 1.0)
+		coefficient *= clampf(float(NativePhysics.value("magnus_spin_ratio_knee", MAGNUS_SPIN_RATIO_KNEE)) / maxf(spin_ratio, 0.0001),
+				float(NativePhysics.value("magnus_saturation_floor", MAGNUS_SATURATION_FLOOR)), 1.0)
 	return coefficient
 
 
@@ -168,10 +170,7 @@ static func normalize_rubber_profile(profile: Dictionary) -> Dictionary:
 
 
 static func rubber_preset(name: String) -> Dictionary:
-	var key := name.to_lower()
-	if not RUBBER_PRESETS.has(key):
-		key = "balanced"
-	return normalize_rubber_profile(RUBBER_PRESETS[key])
+	return NativePhysics.rubber_preset(name)
 
 
 static func rubber_restitution(normal_speed: float, profile: Dictionary = {}) -> float:
@@ -183,7 +182,7 @@ static func rubber_restitution(normal_speed: float, profile: Dictionary = {}) ->
 		at_rest = float(profile.get("restitution_at_rest", at_rest))
 		at_speed = float(profile.get("restitution_at_speed", at_speed))
 	return at_speed + (at_rest - at_speed) \
-			* exp(-maxf(normal_speed, 0.0) / RUBBER_SPEED_DECAY)
+			* exp(-maxf(normal_speed, 0.0) / float(NativePhysics.value("rubber_speed_decay", RUBBER_SPEED_DECAY)))
 
 
 static func ball_kinetic_energy(velocity: Vector3, spin: Vector3) -> float:
@@ -202,6 +201,9 @@ static func ball_kinetic_energy_relative(velocity: Vector3, spin: Vector3,
 
 static func rubber_contact(normal: Vector3, incoming_velocity: Vector3,
 		incoming_spin: Vector3, paddle_velocity: Vector3, profile: Dictionary) -> Dictionary:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		return native.rubber_contact(normal, incoming_velocity, incoming_spin, paddle_velocity, profile)
 	# Analytic thin-shell rubber impact shared by the live contact path, AI
 	# shot solving and tests. `normal` points from the blade toward the ball.
 	# Jolt still finds the time of impact and handles handle/edge geometry;
@@ -293,6 +295,9 @@ static func table_surface_for_ball() -> float:
 
 
 static func air_acceleration(velocity: Vector3, spin: Vector3) -> Vector3:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		return native.air_acceleration(velocity, spin)
 	var acc := GRAVITY
 	var speed := velocity.length()
 	if speed > 0.0001:
@@ -307,7 +312,22 @@ static func limit_spin(value: Vector3) -> Vector3:
 	return value
 
 
+static func table_coefficients(normal_speed: float) -> Vector2:
+	var points: Array = NativePhysics.value("table_speed_points", [])
+	if not points.is_empty():
+		return Vector2(sample_curve(points, NativePhysics.value("table_restitution_values", []), absf(normal_speed)),
+				sample_curve(points, NativePhysics.value("table_friction_values", []), absf(normal_speed)))
+	return Vector2(float(NativePhysics.value("table_restitution", TABLE_RESTITUTION)),
+			float(NativePhysics.value("table_friction", TABLE_FRICTION)))
+
+
 static func table_bounce(velocity: Vector3, spin: Vector3) -> Dictionary:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		return native.table_bounce(velocity, spin)
+	var coefficients := table_coefficients(absf(velocity.y))
+	var restitution := float(coefficients.x)
+	var friction := float(coefficients.y)
 	# Prediction equivalent of the live Jolt contact: same shell inertia,
 	# restitution and Coulomb coefficient. Live contacts are still solved by
 	# the engine; this function does not change the ball.
@@ -320,10 +340,10 @@ static func table_bounce(velocity: Vector3, spin: Vector3) -> Dictionary:
 	var contact_velocity := horizontal + spin.cross(-normal * BALL_RADIUS)
 
 	var new_velocity := velocity
-	new_velocity.y = -vertical * TABLE_RESTITUTION
+	new_velocity.y = -vertical * restitution
 
-	var normal_impulse := (1.0 + TABLE_RESTITUTION) * absf(vertical)
-	var max_friction_delta := TABLE_FRICTION * normal_impulse
+	var normal_impulse := (1.0 + restitution) * absf(vertical)
+	var max_friction_delta := friction * normal_impulse
 	var slip_speed := contact_velocity.length()
 	var friction_delta := Vector3.ZERO
 	if slip_speed > 0.0001:

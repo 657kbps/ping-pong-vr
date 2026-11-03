@@ -1,0 +1,21 @@
+[package]
+name = "pingpong-calibrate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "pingpong_calibrate"
+path = "src/lib.rs"
+
+[[bin]]
+name = "physics-calibrate"
+path = "src/main.rs"
+
+[dependencies]
+pingpong_core.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true

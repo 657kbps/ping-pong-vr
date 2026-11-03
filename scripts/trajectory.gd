@@ -11,6 +11,9 @@ const SIM_DT := 1.0 / 120.0
 
 static func predict_intercept(start_pos: Vector3, start_velocity: Vector3, start_spin: Vector3,
 		plane_x: float, max_time: float = 2.6) -> Dictionary:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		return native.predict_intercept(start_pos, start_velocity, start_spin, plane_x, max_time)
 	var pos := start_pos
 	var velocity := start_velocity
 	var spin := start_spin
@@ -18,7 +21,7 @@ static func predict_intercept(start_pos: Vector3, start_velocity: Vector3, start
 	var bounces: Array = []
 	var valid_bounce := false
 	var surface := GameConstants.table_surface_for_ball()
-	var spin_decay := exp(-GameConstants.SPIN_DECAY * SIM_DT)
+	var spin_decay := exp(-float(NativePhysics.value("spin_decay", GameConstants.SPIN_DECAY)) * SIM_DT)
 
 	while elapsed < max_time:
 		var previous := pos
@@ -96,6 +99,9 @@ static func predict_intercept(start_pos: Vector3, start_velocity: Vector3, start
 # minimum intercept plane. Integrate at the game's 180 Hz contact cadence.
 static func return_window(start_pos: Vector3, start_velocity: Vector3, start_spin: Vector3,
 		ai_bounces: int, max_time: float = 1.6) -> Array[Dictionary]:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		return native.return_window(start_pos, start_velocity, start_spin, ai_bounces, max_time)
 	var samples: Array[Dictionary] = []
 	var pos := start_pos
 	var velocity := start_velocity
@@ -104,7 +110,7 @@ static func return_window(start_pos: Vector3, start_velocity: Vector3, start_spi
 	var player_bounced := false
 	var surface := GameConstants.table_surface_for_ball()
 	var dt := 1.0 / 180.0
-	var spin_decay := exp(-GameConstants.SPIN_DECAY * dt)
+	var spin_decay := exp(-float(NativePhysics.value("spin_decay", GameConstants.SPIN_DECAY)) * dt)
 	for index in range(int(max_time / dt)):
 		var previous := pos
 		velocity += GameConstants.air_acceleration(velocity, spin) * dt
@@ -141,12 +147,15 @@ static func return_window(start_pos: Vector3, start_velocity: Vector3, start_spi
 
 static func evaluate_first_bounce(start_pos: Vector3, start_velocity: Vector3, start_spin: Vector3,
 		max_time: float = 2.2, sim_dt: float = SIM_DT) -> Dictionary:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		return native.evaluate_first_bounce(start_pos, start_velocity, start_spin, max_time, sim_dt)
 	var pos := start_pos
 	var velocity := start_velocity
 	var spin := start_spin
 	var elapsed := 0.0
 	var surface := GameConstants.table_surface_for_ball()
-	var spin_decay := exp(-GameConstants.SPIN_DECAY * sim_dt)
+	var spin_decay := exp(-float(NativePhysics.value("spin_decay", GameConstants.SPIN_DECAY)) * sim_dt)
 	var net_clearance := INF
 
 	while elapsed < max_time:
@@ -192,6 +201,9 @@ static func evaluate_first_bounce(start_pos: Vector3, start_velocity: Vector3, s
 
 static func predict_crossing(start_pos: Vector3, start_velocity: Vector3, start_spin: Vector3,
 		plane_x: float, max_time: float = 1.5) -> Dictionary:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		return native.predict_crossing(start_pos, start_velocity, start_spin, plane_x, max_time)
 	# Used once the ball has already bounced legally on the robot's side. We
 	# look for a plane crossing *before* the next table bounce; waiting for
 	# another bounce would already be a lost point.
@@ -202,7 +214,7 @@ static func predict_crossing(start_pos: Vector3, start_velocity: Vector3, start_
 	var spin := start_spin
 	var elapsed := 0.0
 	var surface := GameConstants.table_surface_for_ball()
-	var spin_decay := exp(-GameConstants.SPIN_DECAY * SIM_DT)
+	var spin_decay := exp(-float(NativePhysics.value("spin_decay", GameConstants.SPIN_DECAY)) * SIM_DT)
 
 	while elapsed < max_time:
 		var previous := pos
@@ -245,6 +257,12 @@ static func predict_crossing(start_pos: Vector3, start_velocity: Vector3, start_
 
 static func find_shot(from_pos: Vector3, target: Vector3, spin: Vector3,
 		max_speed: float = 15.0, rng: RandomNumberGenerator = null) -> Dictionary:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		var native_result: Dictionary = native.find_shot(from_pos, target, spin, max_speed)
+		if bool(native_result.get("valid", false)) and rng != null and rng.randf() < 0.18:
+			native_result["velocity"] *= rng.randf_range(0.94, 1.04)
+		return native_result
 	var flat_target := target - from_pos
 	flat_target.y = 0.0
 	if flat_target.length() < 0.05:
@@ -308,6 +326,13 @@ static func find_shot(from_pos: Vector3, target: Vector3, spin: Vector3,
 
 static func find_serve(origin: Vector3, spin: Vector3,
 		rng: RandomNumberGenerator = null) -> Dictionary:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		var native_candidates: Array = native.find_serve_candidates(origin, spin)
+		if not native_candidates.is_empty():
+			var choice_index := rng.randi_range(0, native_candidates.size() - 1) if rng != null else 0
+			return native_candidates[choice_index]
+		return {"valid": false, "velocity": Vector3(-4.1, -1.6, 0.0), "spin": spin, "bounces": []}
 	var candidates: Array = []
 	var done := false
 	# Search fast, useful serves first and stop after a small, varied set.
@@ -352,13 +377,16 @@ static func find_serve(origin: Vector3, spin: Vector3,
 
 
 static func _evaluate_serve(origin: Vector3, initial_velocity: Vector3, initial_spin: Vector3) -> Dictionary:
+	var native: Variant = NativePhysics.kernel()
+	if native != null:
+		return native.evaluate_serve(origin, initial_velocity, initial_spin)
 	var pos := origin
 	var velocity := initial_velocity
 	var spin := initial_spin
 	var elapsed := 0.0
 	var bounces: Array = []
 	var surface := GameConstants.table_surface_for_ball()
-	var spin_decay := exp(-GameConstants.SPIN_DECAY * SIM_DT)
+	var spin_decay := exp(-float(NativePhysics.value("spin_decay", GameConstants.SPIN_DECAY)) * SIM_DT)
 
 	while elapsed < 4.0:
 		var previous := pos

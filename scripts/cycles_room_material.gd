@@ -3,6 +3,7 @@ extends RefCounted
 
 const SHADER := preload("res://assets/shaders/cycles_room.gdshader")
 const DISPLAY_SHADER := preload("res://assets/shaders/cycles_room_display.gdshader")
+const DISPLAY_BASE_SHADER := preload("res://assets/shaders/cycles_room_display_base.gdshader")
 const CULLING := preload("res://scripts/static_mesh_culling.gd")
 static var _double_sided_shaders: Dictionary = {}
 
@@ -28,7 +29,7 @@ static func apply_meshes(wrapper: Node3D, atlas_path: String) -> bool:
 	baked.resource_name = "Cycles_Static_Radiance"
 	baked.set_meta("cycles_radiance", true)
 	if display_referred:
-		baked.shader = DISPLAY_SHADER
+		baked.shader = DISPLAY_BASE_SHADER
 	else:
 		baked.shader = SHADER
 	baked.set_shader_parameter("radiance_atlas", atlas)
@@ -74,10 +75,12 @@ static func apply_meshes(wrapper: Node3D, atlas_path: String) -> bool:
 			continue
 		# Authored mesh names and hierarchy remain intact, including hinges and
 		# the net parts used by the cloth simulation.
-		var selected := baked if CULLING.can_cull_back(mesh.mesh) else two_sided
+		var cull_back := CULLING.can_cull_back(mesh.mesh)
+		var selected := baked if cull_back else two_sided
 		mesh.material_override = selected
 		if display_referred and str(mesh.name).contains("Tabletop_Play_Surface"):
 			var tabletop := selected.duplicate() as ShaderMaterial
+			tabletop.shader = DISPLAY_SHADER if cull_back else _two_sided_shader(DISPLAY_SHADER)
 			tabletop.set_shader_parameter("table_sheen", 0.35)
 			mesh.material_override = tabletop
 		mesh.layers = 1

@@ -1,0 +1,14 @@
+{
+    "fixed_view": true,
+    "msaa_3d": 2,
+    "render_scale": 1.0,
+    "foveation_level": 1,
+    "foveation_dynamic": false,
+    "physics_telemetry": false,
+    "physics_collision_capture": false,
+    "phase_seconds": 300.0,
+    "phases": ["match_cycle"],
+    "views": {
+        "match_cycle": {"position": [-2.3, 1.65, 0.0], "pitch_degrees": -18.0}
+    }
+}

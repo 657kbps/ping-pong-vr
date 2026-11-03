@@ -1,0 +1,8 @@
+{
+  "msaa_3d": 2,
+  "fixed_view": true,
+  "phase_seconds": 20.0,
+  "phases": ["idle", "rally", "net", "door", "window", "sweep"],
+  "physics_telemetry": false,
+  "physics_collision_capture": false
+}

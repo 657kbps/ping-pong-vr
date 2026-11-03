@@ -1,0 +1,7 @@
+{
+  "interactive": true,
+  "fixed_view": false,
+  "physics_telemetry": true,
+  "physics_collision_capture": true,
+  "phase_seconds": 3600.0
+}
