@@ -56,7 +56,6 @@ var _shadow_position := Vector3.ZERO
 var _shadow_size := 0.0
 var _shadow_alpha := 0.0
 var _shadow_initialized := false
-var _contact_material: PhysicsMaterial
 var _local_center_of_mass := Vector3.ZERO
 var tracking_position_error := 0.0
 var tracking_angle_error := 0.0
@@ -112,19 +111,10 @@ func _ready() -> void:
 	continuous_cd = true
 	freeze = false
 
-	var material := PhysicsMaterial.new()
 	if front_rubber.is_empty():
 		front_rubber = GameConstants.rubber_preset("balanced")
 	if back_rubber.is_empty():
 		back_rubber = GameConstants.rubber_preset("balanced")
-	material.bounce = GameConstants.rubber_restitution(0.0, front_rubber)
-	# Both players use the same contact law. The per-side profile decides the
-	# coefficients; the engine material is updated before each contact.
-	material.friction = float(front_rubber.get("friction", GameConstants.PADDLE_FRICTION))
-	material.rough = true
-	physics_material_override = material
-	_contact_material = material
-	last_surface_restitution = material.bounce
 	last_rubber_profile_name = str(front_rubber.get("name", "BALANCED"))
 
 	# One flat, round blade shape with the real rubber thickness.  A single
@@ -371,23 +361,6 @@ func get_impact_velocity(world_point: Vector3) -> Vector3:
 			+ _commanded_angular_velocity.cross(world_point - world_com)
 
 
-func prepare_rubber_contact(ball_velocity: Vector3, ball_position: Vector3) -> void:
-	if _contact_material == null:
-		return
-	var face := global_basis.z.normalized()
-	var relative := ball_velocity - get_impact_velocity(ball_position)
-	var approach := relative.dot(face)
-	var profile := front_rubber if approach <= 0.0 else back_rubber
-	var normal_speed := absf(approach)
-	last_surface_restitution = GameConstants.rubber_restitution(normal_speed, profile)
-	last_lateral_restitution = float(profile.get("lateral_restitution", 0.6773))
-	last_throw_coefficient = float(profile.get("throw_coefficient", 1.0))
-	last_rubber_profile_name = str(profile.get("name", "BALANCED"))
-	last_rubber_side = "front" if approach <= 0.0 else "back"
-	_contact_material.bounce = last_surface_restitution
-	_contact_material.friction = float(profile.get("friction", GameConstants.PADDLE_FRICTION))
-
-
 func rubber_profile_for_normal(normal: Vector3) -> Dictionary:
 	# `normal` points from the blade toward the ball. A positive dot with the
 	# local +Z face means the front (red) sheet was struck.
@@ -406,9 +379,6 @@ func set_rubber_preset(preset_name: String) -> bool:
 	last_rubber_profile_name = rubber_preset_name
 	last_lateral_restitution = float(profile.get("lateral_restitution", 0.6773))
 	last_throw_coefficient = float(profile.get("throw_coefficient", 1.0))
-	if _contact_material != null:
-		_contact_material.friction = float(profile.get("friction", GameConstants.PADDLE_FRICTION))
-		_contact_material.bounce = GameConstants.rubber_restitution(0.0, profile)
 	return known
 
 
@@ -434,21 +404,6 @@ func set_rubber_profiles(front: Dictionary, back: Dictionary) -> void:
 	last_rubber_profile_name = front_name
 	last_lateral_restitution = float(front_rubber.get("lateral_restitution", 0.6773))
 	last_throw_coefficient = float(front_rubber.get("throw_coefficient", 1.0))
-	if _contact_material != null:
-		_contact_material.friction = float(front_rubber.get("friction", GameConstants.PADDLE_FRICTION))
-		_contact_material.bounce = GameConstants.rubber_restitution(0.0, front_rubber)
-
-
-func is_rubber_contact(contact: Vector3, normal: Vector3) -> bool:
-	# Ignore the handle and the cylindrical blade edge: only a flat face hit
-	# should receive the rubber-face response.
-	var local := global_transform.affine_inverse() * contact
-	var radial := Vector2(local.x, local.y - GameConstants.PADDLE_BLADE_OFFSET).length()
-	if radial > GameConstants.PADDLE_RADIUS + GameConstants.BALL_RADIUS * 0.6:
-		return false
-	if absf(local.z) > GameConstants.PADDLE_HALF_THICKNESS + GameConstants.BALL_RADIUS * 1.2:
-		return false
-	return absf(normal.normalized().dot(global_basis.z.normalized())) >= 0.55
 
 
 func get_blade_global_position() -> Vector3:

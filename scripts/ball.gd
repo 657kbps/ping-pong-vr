@@ -109,13 +109,6 @@ func _ready() -> void:
 	collision_layer = 2
 	can_sleep = false
 
-	var material := PhysicsMaterial.new()
-	material.bounce = 0.0
-	# Let each surface define friction. With the old 0.45 cap both the
-	# human's 0.72 rubber and the table predictor disagreed with live contacts.
-	material.friction = 1.0
-	physics_material_override = material
-
 	var shape := SphereShape3D.new()
 	shape.radius = GameConstants.BALL_RADIUS
 	var collision := CollisionShape3D.new()

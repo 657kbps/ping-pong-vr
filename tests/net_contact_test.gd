@@ -23,8 +23,8 @@ func _exercise() -> void:
 	for side in [-1.0, 1.0]:
 		var net := _fixture()
 		var incoming := Vector3(-side * 10.0, 0.0, 0.0)
-		# The old 16-point nearest sample was on the outgoing side here, so
-		# fallback rejected an approaching sphere as a separating contact.
+		# The old 16-point nearest sample was on the outgoing side here and used to
+		# reject an approaching sphere as a separating contact.
 		var crossing := net.resolve_native_ball(Vector3(side * 0.04, 0.84, 0.13),
 				Vector3(-side * 0.014, 0.84, 0.13), incoming, Vector3.ZERO)
 		_check(crossing.touched and crossing.position.x * side > 0.02,

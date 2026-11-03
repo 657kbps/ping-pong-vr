@@ -50,11 +50,11 @@ const AIR_MAGNUS_PER_CM := 0.01520376
 # that is exp(-lambda * 0.12 s) = 0.965, so lambda ~= 0.30 1/s.
 const SPIN_DECAY := 0.30
 
-# Fallback one-dimensional curves. measured-v1 uses the full Sony AI
+# Legacy one-dimensional reference curves. measured-v1 uses the full Sony AI
 # CD(Re, spin-ratio) table; these zero-spin values are its equivalent k.
 const DRAG_SPEED_POINTS := [0.0, 2.5, 7.5, 12.5, 17.5, 30.0, 42.0]
 const DRAG_SPEED_VALUES := [0.1568, 0.1568, 0.1397, 0.1340, 0.1340, 0.1340, 0.1340]
-# Legacy Magnus fallback; measured-v1 uses CM(v, omega) directly.
+# Legacy Magnus reference; measured-v1 uses CM(v, omega) directly.
 const MAGNUS_SPEED_POINTS := [0.0, 6.0, 15.0, 28.0, 42.0]
 const MAGNUS_SPEED_VALUES := [1.04, 1.00, 0.98, 0.95, 0.93]
 const MAGNUS_SPIN_RATIO_KNEE := 0.35
