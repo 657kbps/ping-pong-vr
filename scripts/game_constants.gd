@@ -38,26 +38,29 @@ const GRAVITY := Vector3(0.0, -9.80665, 0.0)
 # Reference air coefficients at the middle of the playing-speed range. The
 # actual drag and Magnus terms are speed dependent; predict and live physics
 # both call air_acceleration() so they cannot drift apart.
-const AIR_DRAG := 0.128
+const AIR_DRAG := 0.140
 const MAGNUS_COEFF := 0.0022
-const SPIN_DECAY := 0.12
+# Sony AI measured CD/CM tables are stored as dimensionless coefficients in
+# physics_profiles/measured-v1.json. These factors convert them to the
+# acceleration coefficients used below, using rho=1.225 kg/m^3, r=0.02 m,
+# m=0.0027 kg (0.28507044 1/m for CD and 0.01520376 for CM).
+const AIR_DRAG_PER_CD := 0.28507044
+const AIR_MAGNUS_PER_CM := 0.01520376
+# Measured 1.8 m flight: about 3.5% spin loss. At a representative 15 m/s
+# that is exp(-lambda * 0.12 s) = 0.965, so lambda ~= 0.30 1/s.
+const SPIN_DECAY := 0.30
 
-# Table-tennis drag is not constant across the shot-speed range: the Reynolds
-# number changes quickly below ~10 m/s and the curve flattens above it. These
-# control points keep the old 0.128 m^-1 reference near normal drives while
-# making soft pushes and hard smashes land on their own intended lengths.
-# The values are tuning points, not measurements of a specific ball.
-const DRAG_SPEED_POINTS := [0.0, 6.0, 15.0, 28.0, 42.0]
-const DRAG_SPEED_VALUES := [0.134, 0.128, 0.126, 0.123, 0.120]
-# Magnus lift also depends on the spin ratio |omega| r / |v|. It stops growing
-# and is gently attenuated once the surface-speed ratio passes ~0.35, which is
-# the regime a hard brush reaches. The floor keeps extreme spin playable.
+# Fallback one-dimensional curves. measured-v1 uses the full Sony AI
+# CD(Re, spin-ratio) table; these zero-spin values are its equivalent k.
+const DRAG_SPEED_POINTS := [0.0, 2.5, 7.5, 12.5, 17.5, 30.0, 42.0]
+const DRAG_SPEED_VALUES := [0.1568, 0.1568, 0.1397, 0.1340, 0.1340, 0.1340, 0.1340]
+# Legacy Magnus fallback; measured-v1 uses CM(v, omega) directly.
 const MAGNUS_SPEED_POINTS := [0.0, 6.0, 15.0, 28.0, 42.0]
 const MAGNUS_SPEED_VALUES := [1.04, 1.00, 0.98, 0.95, 0.93]
 const MAGNUS_SPIN_RATIO_KNEE := 0.35
 const MAGNUS_SATURATION_FLOOR := 0.82
 
-const TABLE_RESTITUTION := 0.915
+const TABLE_RESTITUTION := 0.90
 const TABLE_FRICTION := 0.25
 const PADDLE_RESTITUTION := 0.82
 const PADDLE_SOFT_RESTITUTION := 0.82
@@ -71,30 +74,39 @@ const PADDLE_MAX_ANGULAR_SPEED := 70.0
 # products, not lab limits; normalize_rubber_profile() clamps custom values.
 const RUBBER_SPEED_DECAY := 12.0
 const RUBBER_PRESET_ORDER := ["soft", "balanced", "hard"]
+# Normal restitution follows e = e0 + slope * |v_normal|; the tt_rackets
+# dataset covers 3.3-11.7 m/s and three inverted-rubber groups. Spin damping
+# is the Sony AI measured normal-axis retention (0.805).
 const RUBBER_PRESETS := {
 	"soft": {
 		"name": "SOFT",
-		"restitution_at_rest": 0.78,
-		"restitution_at_speed": 0.70,
+		"restitution_at_rest": 0.812,
+		"restitution_at_speed": 0.635,
+		"restitution_slope_per_m_s": -0.0177,
 		"friction": 0.75,
 		"lateral_restitution": 0.6012,
 		"throw_coefficient": 1.0,
+		"spin_damping": 0.805,
 	},
 	"balanced": {
 		"name": "BALANCED",
-		"restitution_at_rest": 0.82,
-		"restitution_at_speed": 0.74,
+		"restitution_at_rest": 0.860,
+		"restitution_at_speed": 0.665,
+		"restitution_slope_per_m_s": -0.0195,
 		"friction": 0.82,
 		"lateral_restitution": 0.6773,
 		"throw_coefficient": 1.0,
+		"spin_damping": 0.805,
 	},
 	"hard": {
 		"name": "HARD",
-		"restitution_at_rest": 0.86,
-		"restitution_at_speed": 0.78,
+		"restitution_at_rest": 0.914,
+		"restitution_at_speed": 0.700,
+		"restitution_slope_per_m_s": -0.0214,
 		"friction": 0.93,
 		"lateral_restitution": 0.7500,
 		"throw_coefficient": 1.0,
+		"spin_damping": 0.805,
 	},
 }
 const RUBBER_RESTITUTION_REST_LIMITS := Vector2(0.55, 0.95)
@@ -131,12 +143,91 @@ static func sample_curve(points: Array, values: Array, x: float) -> float:
 	return float(values[last])
 
 
-static func drag_coefficient(speed: float) -> float:
+static func _aero_tables() -> Dictionary:
+	var tables: Variant = NativePhysics.value("aero_tables", {})
+	return tables if tables is Dictionary else {}
+
+
+static func _aero_drag_row_cd(row: Dictionary, spin_ratio: float) -> float:
+	var points: Array = row.get("spin_points", [])
+	var values: Array = row.get("cd_values", [])
+	return sample_curve(points, values, spin_ratio)
+
+
+static func _aero_drag_cd(speed: float, spin: Vector3) -> float:
+	var tables := _aero_tables()
+	if tables.is_empty():
+		return -1.0
+	var rows: Variant = tables.get("drag_rows", [])
+	if not rows is Array or rows.size() < 2:
+		return -1.0
+	var first: Dictionary = rows[0]
+	var last: Dictionary = rows[rows.size() - 1]
+	var spin_ratio := 0.0
+	if speed > 0.0001:
+		spin_ratio = spin.length() * BALL_RADIUS / speed
+	if speed <= float(first["speed"]):
+		return _aero_drag_row_cd(first, spin_ratio)
+	for index in range(1, rows.size()):
+		var current: Dictionary = rows[index]
+		if speed <= float(current["speed"]):
+			var previous: Dictionary = rows[index - 1]
+			var fraction := (speed - float(previous["speed"])) / maxf(float(current["speed"]) - float(previous["speed"]), 0.000001)
+			return lerpf(_aero_drag_row_cd(previous, spin_ratio),
+					_aero_drag_row_cd(current, spin_ratio), fraction)
+	var penultimate: Dictionary = rows[rows.size() - 2]
+	var last_speed := minf(speed, 30.0)
+	var tail_fraction := (last_speed - float(penultimate["speed"])) / maxf(float(last["speed"]) - float(penultimate["speed"]), 0.000001)
+	return lerpf(_aero_drag_row_cd(penultimate, spin_ratio),
+			_aero_drag_row_cd(last, spin_ratio), tail_fraction)
+
+
+static func _aero_magnus_row_cm(row: Dictionary, omega: float) -> float:
+	var value: float
+	if omega <= float(row["omega_b"]):
+		value = float(row["m1"]) * omega + float(row["s"])
+	else:
+		value = float(row["a"]) * omega * omega + float(row["b"]) * omega + float(row["c"])
+	return maxf(value, 0.0)
+
+
+static func _aero_magnus_cm(speed: float, spin: Vector3) -> float:
+	var tables := _aero_tables()
+	if tables.is_empty():
+		return -1.0
+	var rows: Variant = tables.get("magnus_rows", [])
+	if not rows is Array or rows.size() < 2:
+		return -1.0
+	var first: Dictionary = rows[0]
+	var last: Dictionary = rows[rows.size() - 1]
+	var clamped := clampf(speed, float(first["speed"]), float(last["speed"]))
+	var omega := spin.length()
+	if clamped <= float(first["speed"]):
+		return _aero_magnus_row_cm(first, omega)
+	for index in range(1, rows.size()):
+		var current: Dictionary = rows[index]
+		if clamped <= float(current["speed"]):
+			var previous: Dictionary = rows[index - 1]
+			var fraction := (clamped - float(previous["speed"])) / maxf(float(current["speed"]) - float(previous["speed"]), 0.000001)
+			return lerpf(_aero_magnus_row_cm(previous, omega),
+					_aero_magnus_row_cm(current, omega), fraction)
+	return _aero_magnus_row_cm(last, omega)
+
+
+static func drag_coefficient(speed: float, spin: Vector3 = Vector3.ZERO) -> float:
+	if not _aero_tables().is_empty():
+		var cd := _aero_drag_cd(maxf(speed, 0.0), spin)
+		if cd >= 0.0:
+			return cd * AIR_DRAG_PER_CD
 	return sample_curve(NativePhysics.value("drag_speed_points", DRAG_SPEED_POINTS),
 			NativePhysics.value("drag_speed_values", DRAG_SPEED_VALUES), maxf(speed, 0.0))
 
 
 static func magnus_coefficient(speed: float, spin: Vector3) -> float:
+	if not _aero_tables().is_empty():
+		var cm := _aero_magnus_cm(maxf(speed, 0.0), spin)
+		if cm >= 0.0:
+			return cm * AIR_MAGNUS_PER_CM
 	var coefficient := float(NativePhysics.value("magnus_coeff", MAGNUS_COEFF)) * sample_curve(
 			NativePhysics.value("magnus_speed_points", MAGNUS_SPEED_POINTS),
 			NativePhysics.value("magnus_speed_values", MAGNUS_SPEED_VALUES), maxf(speed, 0.0))
@@ -156,7 +247,7 @@ static func normalize_rubber_profile(profile: Dictionary) -> Dictionary:
 	# the normal force curve non-physical. Keep the high-speed endpoint below
 	# the rest endpoint and tell callers which preset was requested.
 	at_speed = minf(at_speed, at_rest)
-	return {
+	var normalized := {
 		"name": str(profile.get("name", "CUSTOM")).to_upper(),
 		"restitution_at_rest": at_rest,
 		"restitution_at_speed": at_speed,
@@ -167,6 +258,12 @@ static func normalize_rubber_profile(profile: Dictionary) -> Dictionary:
 		"throw_coefficient": clampf(float(profile.get("throw_coefficient", 1.0)),
 				RUBBER_THROW_LIMITS.x, RUBBER_THROW_LIMITS.y),
 	}
+	if profile.get("restitution_slope_per_m_s", null) != null:
+		normalized["restitution_slope_per_m_s"] = clampf(
+				float(profile["restitution_slope_per_m_s"]), -0.05, 0.0)
+	if profile.get("spin_damping", null) != null:
+		normalized["spin_damping"] = clampf(float(profile["spin_damping"]), 0.50, 1.0)
+	return normalized
 
 
 static func rubber_preset(name: String) -> Dictionary:
@@ -174,13 +271,14 @@ static func rubber_preset(name: String) -> Dictionary:
 
 
 static func rubber_restitution(normal_speed: float, profile: Dictionary = {}) -> float:
-	# Rubber dissipates more energy at faster impacts. Use a smooth curve,
-	# never a discontinuous boost. Defaults require real-device calibration.
 	var at_rest := PADDLE_SOFT_RESTITUTION
 	var at_speed := PADDLE_FAST_RESTITUTION
 	if not profile.is_empty():
 		at_rest = float(profile.get("restitution_at_rest", at_rest))
 		at_speed = float(profile.get("restitution_at_speed", at_speed))
+	if profile.get("restitution_slope_per_m_s", null) != null:
+		return clampf(at_rest + float(profile["restitution_slope_per_m_s"]) * maxf(normal_speed, 0.0),
+				0.40, 0.95)
 	return at_speed + (at_rest - at_speed) \
 			* exp(-maxf(normal_speed, 0.0) / float(NativePhysics.value("rubber_speed_decay", RUBBER_SPEED_DECAY)))
 
@@ -249,6 +347,10 @@ static func rubber_contact(normal: Vector3, incoming_velocity: Vector3,
 	var normal_out := incoming_velocity + n * ((1.0 + restitution) * normal_speed)
 	var outgoing_velocity := normal_out + center_delta
 	var outgoing_spin := incoming_spin + spin_delta
+	var spin_damping: Variant = profile.get("spin_damping", null)
+	if spin_damping != null:
+		var normal_spin := outgoing_spin.dot(n)
+		outgoing_spin += n * (normal_spin * (float(spin_damping) - 1.0))
 
 	# throwCoefficient > 1.0 converts a little stored tangential energy into
 	# normal launch. Product presets keep it at 1.0, i.e. off.
@@ -301,7 +403,7 @@ static func air_acceleration(velocity: Vector3, spin: Vector3) -> Vector3:
 	var acc := GRAVITY
 	var speed := velocity.length()
 	if speed > 0.0001:
-		acc -= velocity * (drag_coefficient(speed) * speed)
+		acc -= velocity * (drag_coefficient(speed, spin) * speed)
 		acc += spin.cross(velocity) * magnus_coefficient(speed, spin)
 	return acc
 

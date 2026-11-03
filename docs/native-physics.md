@@ -34,17 +34,25 @@ The script selects the NDK LLVM linker and Android API 26. `--ndk PATH` and `--a
 
 `NativePhysics.kernel()` lazily instantiates `PingPongPhysics` and returns a `Variant`, or null when unavailable. `NativePhysics.available()` is the shared feature probe. The game falls back to the original GDScript code when the library has not been built.
 
+The packaged default profile is `res://physics_profiles/measured-v1.json`, which uses the measurement-derived tables documented in [physics-measurements.md](physics-measurements.md). `physics_profiles/default-v1.json` remains the pre-measurement gameplay baseline for calibration comparison.
+
 Set `PINGPONG_PHYSICS=gdscript` or the project setting `pingpong/physics/backend="gdscript"` to explicitly choose the fallback. `NativePhysics.ball_backend()` reads `PINGPONG_BALL_BACKEND`, then `pingpong/physics/ball_backend`, and accepts `native`, `flight` or `jolt` (default `native`); these stage switches let the live ball path be compared independently. The same validated profile is used by both backends. The fallback preserves its legacy trajectory simulation cadence, while Rust uses the finer shared flight step; small trajectory differences between modes are expected.
 
 Profile priority, from lowest to highest:
 
 1. Exact defaults from `GameConstants`.
-2. `res://physics_profiles/default-v1.json`.
+2. `res://physics_profiles/measured-v1.json`.
 3. The project setting `pingpong/physics/profile_path`.
 4. A `user://physics_selection.json` object, for example `{"profile":"user://physics_profiles/custom.json"}`.
 5. The `PINGPONG_PHYSICS_PROFILE` environment variable.
 
-Profile JSON may omit fields, which receive defaults. Optional `table_speed_points`, `table_restitution_values` and `table_friction_values` arrays define interpolated coefficients against normal impact speed; all three default to empty, preserving the scalar coefficients. Nonempty arrays must have matching lengths. A profile must use schema version 1, finite physical coefficients, strictly increasing nonnegative speed points, and equally sized speed/value arrays. Invalid or missing selected profiles keep the last valid/default profile. `NativePhysics.load_profile(path)` explicitly reloads atomically; `profile_json()` returns the effective complete profile for the native live ball. Preset rubbers are shared by the AI, paddle UI and contact solver.
+Profile JSON may omit fields, which receive defaults. Optional `table_speed_points`, `table_restitution_values` and `table_friction_values` arrays define interpolated coefficients against normal impact speed; all three default to empty, preserving the scalar coefficients. Nonempty arrays must have matching lengths.
+
+Optional `aero_tables` stores the Sony AI measured aerodynamic model: `drag_rows` contain `speed`, `spin_points` and `cd_values`; `magnus_rows` contain `speed` and the piecewise `m1/s/omega_b/a/b/c` coefficients. When present, both native and fallback paths evaluate `CD(Re, Sp)` and `CM(v, |omega|)` directly and ignore the legacy one-dimensional `drag_speed_*` / `magnus_*` fallback fields. Drag rows are linearly interpolated in speed and extrapolated from 17.5 to 30 m/s; Magnus rows are clipped to their measured 2.0–17.0 m/s range.
+
+Rubber presets may additionally contain optional `restitution_slope_per_m_s` and `spin_damping`. The former selects the measured linear law `e = e0 + slope * |vn|` instead of the legacy exponential decay; the latter multiplies the ball spin component normal to the contact surface. Omitting either field preserves the old behavior.
+
+A profile must use schema version 1, finite physical coefficients, strictly increasing nonnegative speed points, and equally sized speed/value arrays. Invalid or missing selected profiles keep the last valid/default profile. `NativePhysics.load_profile(path)` explicitly reloads atomically; `profile_json()` returns the effective complete profile for the native live ball. Preset rubbers are shared by the AI, paddle UI and contact solver.
 
 ## Live ball and net ownership
 
@@ -73,9 +81,14 @@ The Windows [build_pico_apk.ps1](../tools/build_pico_apk.ps1) and Linux [build_p
 
 ```rust
 pub fn air_acceleration(v: DVec3, spin: DVec3, profile: &PhysicsProfile) -> DVec3;
+pub fn aero_coefficients(v: DVec3, spin: DVec3, profile: &PhysicsProfile) -> (f64, f64);
+pub fn drag_cd(speed: f64, spin: DVec3, tables: &AeroTables) -> f64;
+pub fn magnus_cm(speed: f64, spin: DVec3, tables: &AeroTables) -> f64;
 pub fn table_bounce(v: DVec3, spin: DVec3, profile: &PhysicsProfile) -> (DVec3, DVec3);
 pub fn rubber_contact(normal: DVec3, incoming: DVec3, spin: DVec3,
     paddle_v: DVec3, rubber: &RubberProfile, profile: &PhysicsProfile) -> (DVec3, DVec3);
+pub fn rubber_normal_restitution(rubber: &RubberProfile, speed: f64,
+    profile: &PhysicsProfile) -> f64;
 pub fn integrate_flight(position: DVec3, velocity: DVec3, spin: DVec3,
     dt: f64, profile: &PhysicsProfile) -> (DVec3, DVec3, DVec3);
 ```

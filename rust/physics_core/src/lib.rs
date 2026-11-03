@@ -5,11 +5,12 @@ pub mod net;
 pub mod profile;
 pub mod trajectory;
 pub use contact::{
-    air_acceleration, rubber_contact, rubber_contact_detailed, table_bounce, table_coefficients,
-    ContactResult,
+    aero_coefficients, air_acceleration, drag_cd, magnus_cm, rubber_contact,
+    rubber_contact_detailed, rubber_normal_restitution, table_bounce, table_coefficients,
+    ContactResult, AIR_DRAG_PER_CD, AIR_MAGNUS_PER_CM,
 };
 pub use glam::DVec3;
-pub use profile::{PhysicsProfile, RubberProfile};
+pub use profile::{AeroTables, DragRow, MagnusRow, PhysicsProfile, RubberProfile};
 
 pub const BALL_RADIUS: f64 = 0.02;
 pub const BALL_MASS: f64 = 0.0027;

@@ -1,6 +1,7 @@
 //! Dedicated ball flight and continuous contacts. Godot nodes never enter this module.
 use crate::{
     air_acceleration, rubber_contact_detailed, table_bounce, PhysicsProfile, RubberProfile,
+    BALL_MAX_SPIN,
 };
 use glam::{DQuat, DVec3};
 
@@ -192,7 +193,7 @@ pub fn passive_contact(
     };
     (
         (v - n * ((1.0 + restitution) * normal_speed) + dv).clamp_length_max(42.0),
-        (w - n.cross(dv) * (1.5 / RADIUS)).clamp_length_max(900.0),
+        (w - n.cross(dv) * (1.5 / RADIUS)).clamp_length_max(BALL_MAX_SPIN),
     )
 }
 

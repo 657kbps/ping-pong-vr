@@ -34,12 +34,25 @@ pub(crate) fn rubber_from_dict(d: &VarDictionary) -> RubberProfile {
         friction: value("friction", default.friction),
         lateral_restitution: value("lateral_restitution", default.lateral_restitution),
         throw_coefficient: value("throw_coefficient", default.throw_coefficient),
+        restitution_slope_per_m_s: d
+            .get("restitution_slope_per_m_s")
+            .and_then(|v| v.try_to::<f64>().ok()),
+        spin_damping: d
+            .get("spin_damping")
+            .and_then(|v| v.try_to::<f64>().ok()),
     }
     .normalized()
 }
 fn rubber_dict(r: &RubberProfile) -> VarDictionary {
-    dict! {"name" => r.name.as_str(),"restitution_at_rest" => r.restitution_at_rest,
-    "restitution_at_speed" => r.restitution_at_speed,"friction" => r.friction,"lateral_restitution" => r.lateral_restitution,"throw_coefficient" => r.throw_coefficient}
+    let mut out = dict! {"name" => r.name.as_str(),"restitution_at_rest" => r.restitution_at_rest,
+    "restitution_at_speed" => r.restitution_at_speed,"friction" => r.friction,"lateral_restitution" => r.lateral_restitution,"throw_coefficient" => r.throw_coefficient};
+    if let Some(value) = r.restitution_slope_per_m_s {
+        out.set("restitution_slope_per_m_s", value);
+    }
+    if let Some(value) = r.spin_damping {
+        out.set("spin_damping", value);
+    }
+    out
 }
 #[derive(GodotClass)]
 #[class(base=RefCounted)]
@@ -100,6 +113,10 @@ impl PingPongPhysics {
     }
     #[func]
     fn drag_coefficient(&self, speed: f64) -> f64 {
+        if let Some(tables) = &self.profile.aero_tables {
+            return pingpong_core::drag_cd(speed.max(0.0), DVec3::ZERO, tables)
+                * pingpong_core::AIR_DRAG_PER_CD;
+        }
         pingpong_core::profile::sample_curve(
             &self.profile.drag_speed_points,
             &self.profile.drag_speed_values,
@@ -107,7 +124,20 @@ impl PingPongPhysics {
         )
     }
     #[func]
+    fn drag_coefficient_at(&self, speed: f64, spin: Vector3) -> f64 {
+        pingpong_core::aero_coefficients(
+            DVec3::new(speed.max(0.0), 0.0, 0.0),
+            to_core(spin),
+            &self.profile,
+        )
+        .0
+    }
+    #[func]
     fn magnus_coefficient(&self, speed: f64, spin: Vector3) -> f64 {
+        if let Some(tables) = &self.profile.aero_tables {
+            return pingpong_core::magnus_cm(speed.max(0.0), to_core(spin), tables)
+                * pingpong_core::AIR_MAGNUS_PER_CM;
+        }
         let p = &self.profile;
         let mut c = p.magnus_coeff
             * pingpong_core::profile::sample_curve(
@@ -124,9 +154,7 @@ impl PingPongPhysics {
     #[func]
     fn rubber_restitution(&self, speed: f64, rubber: VarDictionary) -> f64 {
         let r = rubber_from_dict(&rubber);
-        r.restitution_at_speed
-            + (r.restitution_at_rest - r.restitution_at_speed)
-                * (-speed.max(0.0) / self.profile.rubber_speed_decay).exp()
+        pingpong_core::rubber_normal_restitution(&r, speed.max(0.0), &self.profile)
     }
     #[func]
     fn table_coefficients(&self, speed: f64) -> Vector2 {

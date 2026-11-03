@@ -3,7 +3,7 @@ extends RefCounted
 
 # Native is opportunistic: source checkouts without a built library run normally.
 # Set PINGPONG_PHYSICS=gdscript or pingpong/physics/backend="gdscript" for A/B tests.
-const DEFAULT_PROFILE := "res://physics_profiles/default-v1.json"
+const DEFAULT_PROFILE := "res://physics_profiles/measured-v1.json"
 const USER_SELECTION := "user://physics_selection.json"
 static var _attempted := false
 static var _kernel: Variant = null
@@ -170,6 +170,52 @@ static func _valid_profile(p: Dictionary) -> bool:
 			return false
 		if index > 0 and float(table_points[index]) <= float(table_points[index - 1]):
 			return false
+	if p.has("aero_tables"):
+		var aero: Variant = p["aero_tables"]
+		if not aero is Dictionary:
+			return false
+		var drag_rows: Variant = aero.get("drag_rows")
+		var magnus_rows: Variant = aero.get("magnus_rows")
+		if not drag_rows is Array or not magnus_rows is Array or drag_rows.size() < 2 or magnus_rows.size() < 2:
+			return false
+		var row_speed := 0.0
+		for row_index in range(drag_rows.size()):
+			var row: Variant = drag_rows[row_index]
+			if not row is Dictionary:
+				return false
+			var speed: Variant = row.get("speed")
+			var spin_points: Variant = row.get("spin_points")
+			var cds: Variant = row.get("cd_values")
+			if not _finite_number(speed) or float(speed) <= 0.0:
+				return false
+			if row_index > 0 and float(speed) <= row_speed:
+				return false
+			row_speed = float(speed)
+			if not spin_points is Array or not cds is Array or spin_points.size() < 2 or spin_points.size() != cds.size():
+				return false
+			for point_index in range(spin_points.size()):
+				if not _finite_number(spin_points[point_index]) or not _finite_number(cds[point_index]):
+					return false
+				if float(spin_points[point_index]) < 0.0 or float(cds[point_index]) < 0.0:
+					return false
+				if point_index > 0 and float(spin_points[point_index]) <= float(spin_points[point_index - 1]):
+					return false
+		row_speed = 0.0
+		for row_index in range(magnus_rows.size()):
+			var row: Variant = magnus_rows[row_index]
+			if not row is Dictionary:
+				return false
+			var speed: Variant = row.get("speed")
+			if not _finite_number(speed) or float(speed) <= 0.0:
+				return false
+			if row_index > 0 and float(speed) <= row_speed:
+				return false
+			row_speed = float(speed)
+			for field in ["m1", "s", "omega_b", "a", "b", "c"]:
+				if not _finite_number(row.get(field)):
+					return false
+			if float(row["omega_b"]) <= 0.0:
+				return false
 	if not p.get("rubber_presets") is Dictionary:
 		return false
 	var defaults := GameConstants.RUBBER_PRESETS.duplicate(true)
@@ -178,6 +224,10 @@ static func _valid_profile(p: Dictionary) -> bool:
 		if not rubber is Dictionary:
 			return false
 		var merged: Dictionary = GameConstants.RUBBER_PRESETS["balanced"].duplicate()
+		# Keep optional measured fields opt-in. A legacy profile that omits
+		# them must keep the exponential restitution / no spin-damping path.
+		merged.erase("restitution_slope_per_m_s")
+		merged.erase("spin_damping")
 		merged.merge(rubber, true)
 		for field in ["restitution_at_rest", "restitution_at_speed", "friction", "lateral_restitution", "throw_coefficient"]:
 			if not _finite_number(merged.get(field)):
@@ -186,6 +236,10 @@ static func _valid_profile(p: Dictionary) -> bool:
 		for field in normalized:
 			if field != "name" and float(merged[field]) != float(normalized[field]):
 				return false
+		for field in ["restitution_slope_per_m_s", "spin_damping"]:
+			if merged.has(field):
+				if not _finite_number(merged[field]) or float(merged[field]) != float(normalized.get(field)):
+					return false
 		defaults[key] = normalized
 	p["rubber_presets"] = defaults
 	return true

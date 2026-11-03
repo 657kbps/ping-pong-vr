@@ -1,17 +1,129 @@
 use crate::{profile::sample_curve, *};
 use serde::{Deserialize, Serialize};
+use std::f64::consts::PI;
+
+pub const AIR_DENSITY: f64 = 1.225;
+/// Converts the dimensionless Sony AI CD into the runtime `k` in 1/m.
+pub const AIR_DRAG_PER_CD: f64 =
+    0.5 * AIR_DENSITY * PI * BALL_RADIUS * BALL_RADIUS / BALL_MASS;
+/// Converts the dimensionless Sony AI CM into the runtime Magnus multiplier.
+pub const AIR_MAGNUS_PER_CM: f64 =
+    AIR_DENSITY * (4.0 / 3.0 * PI * BALL_RADIUS * BALL_RADIUS * BALL_RADIUS) / BALL_MASS;
+
+fn drag_row_cd(row: &crate::profile::DragRow, spin_ratio: f64) -> f64 {
+    sample_curve(&row.spin_points, &row.cd_values, spin_ratio)
+}
+
+fn magnus_row_cm(row: &crate::profile::MagnusRow, omega: f64) -> f64 {
+    let value = if omega <= row.omega_b {
+        row.m1 * omega + row.s
+    } else {
+        row.a * omega * omega + row.b * omega + row.c
+    };
+    value.max(0.0)
+}
+
+/// Sony AI CD(Re, Sp): piecewise-linear in spin ratio at each measured speed,
+/// linearly interpolated between speeds and extrapolated to 30 m/s from the
+/// last two measured rows. Outside that range the endpoint is held.
+pub fn drag_cd(v: f64, spin: DVec3, tables: &crate::profile::AeroTables) -> f64 {
+    let spin_ratio = if v.abs() > 0.0001 {
+        spin.length() * BALL_RADIUS / v.abs()
+    } else {
+        0.0
+    };
+    drag_cd_at(v, spin_ratio, tables)
+}
+
+fn drag_cd_at(v: f64, spin_ratio: f64, tables: &crate::profile::AeroTables) -> f64 {
+    let rows = &tables.drag_rows;
+    if v <= rows[0].speed {
+        return drag_row_cd(&rows[0], spin_ratio);
+    }
+    for index in 1..rows.len() {
+        if v <= rows[index].speed {
+            let previous = &rows[index - 1];
+            let current = &rows[index];
+            let t = (v - previous.speed) / (current.speed - previous.speed);
+            let previous_cd = drag_row_cd(previous, spin_ratio);
+            let current_cd = drag_row_cd(current, spin_ratio);
+            return previous_cd + (current_cd - previous_cd) * t;
+        }
+    }
+    let previous = &rows[rows.len() - 2];
+    let current = &rows[rows.len() - 1];
+    let extrapolated_speed = v.min(30.0);
+    let t = (extrapolated_speed - previous.speed) / (current.speed - previous.speed);
+    let previous_cd = drag_row_cd(previous, spin_ratio);
+    let current_cd = drag_row_cd(current, spin_ratio);
+    previous_cd + (current_cd - previous_cd) * t
+}
+
+/// Sony AI CM(v, |omega|): piecewise linear/quadratic in spin magnitude at
+/// each measured effective speed, linearly interpolated between speeds and
+/// clipped outside the measured 2.0-17.0 m/s range.
+pub fn magnus_cm(v: f64, spin: DVec3, tables: &crate::profile::AeroTables) -> f64 {
+    magnus_cm_at(v, spin.length(), tables)
+}
+
+fn magnus_cm_at(v: f64, omega: f64, tables: &crate::profile::AeroTables) -> f64 {
+    let rows = &tables.magnus_rows;
+    let speed = v.clamp(rows[0].speed, rows[rows.len() - 1].speed);
+    for index in 1..rows.len() {
+        if speed <= rows[index].speed {
+            let previous = &rows[index - 1];
+            let current = &rows[index];
+            let t = (speed - previous.speed) / (current.speed - previous.speed);
+            let previous_cm = magnus_row_cm(previous, omega);
+            let current_cm = magnus_row_cm(current, omega);
+            return previous_cm + (current_cm - previous_cm) * t;
+        }
+    }
+    magnus_row_cm(&rows[rows.len() - 1], omega)
+}
+
+pub fn aero_coefficients(v: DVec3, spin: DVec3, p: &PhysicsProfile) -> (f64, f64) {
+    let speed = v.length();
+    if let Some(tables) = &p.aero_tables {
+        let spin_ratio = if speed > 0.0001 {
+            spin.length() * BALL_RADIUS / speed
+        } else {
+            0.0
+        };
+        return (
+            drag_cd_at(speed, spin_ratio, tables) * AIR_DRAG_PER_CD,
+            magnus_cm_at(speed, spin.length(), tables) * AIR_MAGNUS_PER_CM,
+        );
+    }
+    let drag = sample_curve(&p.drag_speed_points, &p.drag_speed_values, speed);
+    let spin_ratio = spin.length() * BALL_RADIUS / speed.max(0.0001);
+    let magnus = p.magnus_coeff
+        * sample_curve(&p.magnus_speed_points, &p.magnus_speed_values, speed)
+        * (p.magnus_spin_ratio_knee / spin_ratio.max(0.0001)).clamp(p.magnus_saturation_floor, 1.0);
+    (drag, magnus)
+}
 
 pub fn air_acceleration(v: DVec3, spin: DVec3, p: &PhysicsProfile) -> DVec3 {
     let speed = v.length();
     if speed <= 0.0001 {
         return GRAVITY;
     }
-    let drag = sample_curve(&p.drag_speed_points, &p.drag_speed_values, speed);
-    let spin_ratio = spin.length() * BALL_RADIUS / speed;
-    let magnus = p.magnus_coeff
-        * sample_curve(&p.magnus_speed_points, &p.magnus_speed_values, speed)
-        * (p.magnus_spin_ratio_knee / spin_ratio.max(0.0001)).clamp(p.magnus_saturation_floor, 1.0);
+    let (drag, magnus) = aero_coefficients(v, spin, p);
     GRAVITY - v * (drag * speed) + spin.cross(v) * magnus
+}
+
+pub fn rubber_normal_restitution(
+    rubber: &RubberProfile,
+    normal_speed: f64,
+    p: &PhysicsProfile,
+) -> f64 {
+    if let Some(slope) = rubber.restitution_slope_per_m_s {
+        (rubber.restitution_at_rest + slope * normal_speed).clamp(0.40, 0.95)
+    } else {
+        rubber.restitution_at_speed
+            + (rubber.restitution_at_rest - rubber.restitution_at_speed)
+                * (-normal_speed / p.rubber_speed_decay).exp()
+    }
 }
 pub fn table_coefficients(normal_speed: f64, p: &PhysicsProfile) -> (f64, f64) {
     if p.table_speed_points.is_empty() {
@@ -99,15 +211,17 @@ pub fn rubber_contact_detailed(
     if signed >= -0.02 || n == DVec3::ZERO {
         return r;
     }
-    let restitution = rubber.restitution_at_speed
-        + (rubber.restitution_at_rest - rubber.restitution_at_speed)
-            * (-r.normal_speed / p.rubber_speed_decay).exp();
+    let restitution = rubber_normal_restitution(rubber, r.normal_speed, p);
     let tangent = relative - n * signed;
     let delta = -tangent * (1.0 + rubber.lateral_restitution);
     let max_delta = 2.5 * rubber.friction * (1.0 + restitution) * r.normal_speed;
     let delta_limited = delta.clamp_length_max(max_delta);
     let mut out = incoming + n * ((1.0 + restitution) * r.normal_speed) + delta_limited / 2.5;
     let mut out_spin = spin - n.cross(delta_limited) * (0.6 / BALL_RADIUS);
+    if let Some(damping) = rubber.spin_damping {
+        let normal_spin = out_spin.dot(n);
+        out_spin += n * (normal_spin * (damping - 1.0));
+    }
     if rubber.throw_coefficient > 1.0 {
         out += n * ((rubber.throw_coefficient - 1.0) * delta_limited.length());
     }

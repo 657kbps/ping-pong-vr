@@ -469,7 +469,19 @@ func _test_static_speeds() -> void:
 			_check("static %.0f m/s: outgoing is toward the striker" % speed_value,
 					outgoing.x < -0.5, "vx=%.2f" % outgoing.x)
 			var ratio: float = float(result["speed"]) / float(speed_value)
-			_check_range("static %.0f m/s: rebound ratio" % speed_value, ratio, 0.55, 1.15)
+			# tt_rackets measured inverted-rubber COR falls roughly linearly
+			# from ~0.81 at 5 m/s to ~0.70 at 10 m/s and keeps falling at
+			# match speeds. Keep a broad sanity band per speed rather than the
+			# old constant-COR gameplay range.
+			var minimum := 0.55
+			var maximum := 1.15
+			if speed_value >= 30.0:
+				minimum = 0.30
+				maximum = 0.65
+			elif speed_value >= 20.0:
+				minimum = 0.35
+				maximum = 0.75
+			_check_range("static %.0f m/s: rebound ratio" % speed_value, ratio, minimum, maximum)
 		await _cleanup(ball, paddle)
 
 

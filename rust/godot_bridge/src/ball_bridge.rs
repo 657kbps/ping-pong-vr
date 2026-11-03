@@ -54,6 +54,12 @@ fn rubber(d: &VarDictionary, k: &str) -> RubberProfile {
         friction: value("friction", default.friction),
         lateral_restitution: value("lateral_restitution", default.lateral_restitution),
         throw_coefficient: value("throw_coefficient", default.throw_coefficient),
+        restitution_slope_per_m_s: dict
+            .get("restitution_slope_per_m_s")
+            .and_then(|v| v.try_to::<f64>().ok()),
+        spin_damping: dict
+            .get("spin_damping")
+            .and_then(|v| v.try_to::<f64>().ok()),
     }
 }
 fn event_dictionary(e: &Contact) -> VarDictionary {
@@ -98,7 +104,7 @@ impl RustBallKernel {
             w *= (-self.profile.spin_decay * h).exp();
             remaining -= h;
         }
-        dict! {"velocity" =>to_godot(v.clamp_length_max(42.0)),"spin" =>to_godot(w.clamp_length_max(900.0))}
+        dict! {"velocity" =>to_godot(v.clamp_length_max(42.0)),"spin" =>to_godot(w.clamp_length_max(pingpong_core::BALL_MAX_SPIN))}
     }
     /// One FFI call advances the whole tick and couples every 1ms substep to native cloth.
     #[func]

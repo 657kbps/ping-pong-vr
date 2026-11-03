@@ -364,6 +364,14 @@ fn set(v: &mut Value, path: &[String], x: f64) {
     }
 }
 fn parameters(base: &Value, data: &Measurements, o: &FitOptions) -> Result<Vec<Parameter>> {
+    if base.get("aero_tables").is_some()
+        && o.groups.iter().any(|group| group == "drag" || group == "magnus")
+    {
+        return Err(
+            "aero_tables profiles evaluate CD/CM directly; fit drag/magnus on a legacy profile or select --fit table,rubber"
+                .into(),
+        );
+    }
     let mut p = Vec::new();
     let mut groups_seen = std::collections::BTreeSet::new();
     for group in &o.groups {
@@ -427,9 +435,11 @@ fn parameters(base: &Value, data: &Measurements, o: &FitOptions) -> Result<Vec<P
                     .filter_map(|c| c.rubber.clone())
                     .collect();
                 for name in names {
-                    if !base["rubber_presets"][&name].is_object() {
+                    let rubber = &base["rubber_presets"][&name];
+                    if !rubber.is_object() {
                         return Err(format!("unknown rubber preset {}", name));
                     }
+                    let linear = rubber.get("restitution_slope_per_m_s").is_some();
                     for (key, lo, hi) in [
                         ("restitution_at_rest", 0.55, 0.95),
                         ("restitution_at_speed", 0.50, 0.92),
@@ -437,11 +447,26 @@ fn parameters(base: &Value, data: &Measurements, o: &FitOptions) -> Result<Vec<P
                         ("lateral_restitution", 0.30, 0.90),
                         ("throw_coefficient", 1.0, 1.35),
                     ] {
+                        if linear && key == "restitution_at_speed" {
+                            continue;
+                        }
                         p.push(Parameter {
                             name: format!("rubber_presets.{}.{}", name, key),
                             path: vec!["rubber_presets".into(), name.clone(), key.into()],
                             lo,
                             hi,
+                        });
+                    }
+                    if linear {
+                        p.push(Parameter {
+                            name: format!("rubber_presets.{}.restitution_slope_per_m_s", name),
+                            path: vec![
+                                "rubber_presets".into(),
+                                name.clone(),
+                                "restitution_slope_per_m_s".into(),
+                            ],
+                            lo: -0.05,
+                            hi: 0.0,
                         });
                     }
                 }
@@ -885,6 +910,7 @@ pub fn strict_profile(text: &str) -> Result<PhysicsProfile> {
         "table_friction_values",
         "rubber_speed_decay",
         "rubber_presets",
+        "aero_tables",
         "calibration",
     ];
     for key in v.as_object().ok_or("profile must be an object")?.keys() {
@@ -910,6 +936,7 @@ pub fn strict_profile(text: &str) -> Result<PhysicsProfile> {
                 "lateral_restitution",
                 "throw_coefficient",
             ];
+            let optional = ["restitution_slope_per_m_s", "spin_damping"];
             let object = rubber.as_object().ok_or("rubber preset must be object")?;
             for key in required {
                 if !object.contains_key(key) {
@@ -917,7 +944,7 @@ pub fn strict_profile(text: &str) -> Result<PhysicsProfile> {
                 }
             }
             for key in object.keys() {
-                if !required.contains(&key.as_str()) {
+                if !required.contains(&key.as_str()) && !optional.contains(&key.as_str()) {
                     return Err(format!("unknown rubber field {}", key));
                 }
             }

@@ -98,11 +98,15 @@ func _test_air_curves() -> void:
 	var drag_mid := GameConstants.drag_coefficient(15.0)
 	var drag_high := GameConstants.drag_coefficient(35.0)
 	_check("drag curve is positive across the shot range", drag_low > 0.10 and drag_high > 0.10)
-	_check("drag falls above the reference speed", drag_high < drag_mid and drag_mid <= drag_low + 0.001)
+	_check("drag falls above the reference speed", drag_high <= drag_mid + 0.001 and drag_high < drag_low)
 	var magnus_linear := GameConstants.magnus_coefficient(6.0, Vector3(0.0, 0.0, 60.0))
 	var magnus_saturated := GameConstants.magnus_coefficient(6.0, Vector3(0.0, 0.0, 600.0))
 	_check("Magnus saturates at a high spin ratio", magnus_saturated < magnus_linear)
-	_check_range("Magnus reference at 6 m/s", magnus_linear, 0.0018, 0.0026)
+	_check_range("Magnus reference at 6 m/s", magnus_linear, 0.0035, 0.0055)
+	_check_range("Sony zero-spin drag at 15 m/s", drag_mid, 0.1335, 0.1345)
+	_check("measured drag trough reduces drag at high spin",
+			GameConstants.drag_coefficient(15.0, Vector3(0.0, 0.0, 900.0)) < drag_mid)
+	_check_range("TT3D/PMC table restitution at 10 m/s", GameConstants.table_coefficients(10.0).x, 0.9455, 0.9465)
 	var acceleration_a := GameConstants.air_acceleration(Vector3(0.0, 0.0, -10.0), Vector3.ZERO)
 	var acceleration_b := GameConstants.air_acceleration(Vector3(0.0, 0.0, -10.001), Vector3.ZERO)
 	_check("air acceleration is continuous across curve knots",
@@ -129,6 +133,10 @@ func _test_rubber_profiles() -> void:
 			and float(invalid["throw_coefficient"]) <= 1.3501)
 	_check("high-speed restitution never exceeds rest restitution",
 			float(invalid["restitution_at_speed"]) <= float(invalid["restitution_at_rest"]))
+	_check_range("balanced linear rubber COR at 10 m/s",
+			GameConstants.rubber_restitution(10.0, balanced), 0.664, 0.666)
+	_check("measured rubber declares normal-spin damping",
+			is_equal_approx(float(balanced.get("spin_damping", 0.0)), 0.805))
 
 	var paddle := Paddle.new()
 	paddle.setup(GameConstants.SIDE_PLAYER, "human")

@@ -119,6 +119,8 @@ ping-pong-vr/
 - [光照实现](docs/lighting.md)：图集、色彩空间、动态灯光与材质。
 - [重烘焙与模型更新](docs/rebaking.md)：Cycles、金属反射与场景生成流程。
 - [性能与维护](docs/performance.md)：静态合批、背面剔除与验证边界。
+- [实测物理数据](docs/physics-measurements.md)：真实乒乓球数据来源、气动/台面/胶皮参数换算与验证边界。
+- [原生物理与校准](docs/native-physics.md)：Rust 后端、profile 选择与回归命令。
 - [球网提示文本](docs/net-notice-texts.md)：界面文字、时机与颜色。
 
 ## 资源与许可

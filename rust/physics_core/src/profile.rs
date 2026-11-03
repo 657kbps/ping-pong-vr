@@ -10,6 +10,14 @@ pub struct RubberProfile {
     pub friction: f64,
     pub lateral_restitution: f64,
     pub throw_coefficient: f64,
+    /// Optional linear normal-restitution model, e = at_rest + slope * speed.
+    /// When absent the legacy exponential decay model is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restitution_slope_per_m_s: Option<f64>,
+    /// Optional retained fraction of the ball spin component normal to the
+    /// impact surface. Sony AI fit 0.805 for their racket/ball combination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spin_damping: Option<f64>,
 }
 impl Default for RubberProfile {
     fn default() -> Self {
@@ -20,6 +28,8 @@ impl Default for RubberProfile {
             friction: 0.82,
             lateral_restitution: 0.6773,
             throw_coefficient: 1.0,
+            restitution_slope_per_m_s: None,
+            spin_damping: None,
         }
     }
 }
@@ -35,17 +45,22 @@ impl RubberProfile {
         r.friction = r.friction.clamp(0.40, 1.20);
         r.lateral_restitution = r.lateral_restitution.clamp(0.30, 0.90);
         r.throw_coefficient = r.throw_coefficient.clamp(1.0, 1.35);
+        r.restitution_slope_per_m_s = r.restitution_slope_per_m_s.map(|v| v.clamp(-0.05, 0.0));
+        r.spin_damping = r.spin_damping.map(|v| v.clamp(0.50, 1.0));
         r
     }
     pub fn validate(&self) -> Result<(), String> {
         if [
-            self.restitution_at_rest,
-            self.restitution_at_speed,
-            self.friction,
-            self.lateral_restitution,
-            self.throw_coefficient,
+            Some(self.restitution_at_rest),
+            Some(self.restitution_at_speed),
+            Some(self.friction),
+            Some(self.lateral_restitution),
+            Some(self.throw_coefficient),
+            self.restitution_slope_per_m_s,
+            self.spin_damping,
         ]
         .iter()
+        .flatten()
         .any(|x| !x.is_finite())
         {
             return Err("rubber parameters must be finite".into());
@@ -57,6 +72,34 @@ impl RubberProfile {
         }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DragRow {
+    pub speed: f64,
+    pub spin_points: Vec<f64>,
+    pub cd_values: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MagnusRow {
+    pub speed: f64,
+    pub m1: f64,
+    pub s: f64,
+    pub omega_b: f64,
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+}
+
+/// Optional measured aerodynamic tables. When present the runtime evaluates
+/// CD(Re, spin-ratio) and CM(speed, |omega|) directly instead of the legacy
+/// one-dimensional speed curves above.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AeroTables {
+    pub drag_rows: Vec<DragRow>,
+    pub magnus_rows: Vec<MagnusRow>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -80,6 +123,9 @@ pub struct PhysicsProfile {
     pub table_friction_values: Vec<f64>,
     pub rubber_speed_decay: f64,
     pub rubber_presets: BTreeMap<String, RubberProfile>,
+    /// Optional Sony AI measured CD/CM tables. `None` keeps the legacy curves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aero_tables: Option<AeroTables>,
 }
 impl Default for PhysicsProfile {
     fn default() -> Self {
@@ -122,9 +168,51 @@ impl Default for PhysicsProfile {
                 ("balanced".into(), balanced),
                 ("hard".into(), hard),
             ]),
+            aero_tables: None,
         }
     }
 }
+impl AeroTables {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.drag_rows.len() < 2 || self.magnus_rows.len() < 2 {
+            return Err("aero tables need at least two speed rows".into());
+        }
+        let mut previous = 0.0;
+        for (index, row) in self.drag_rows.iter().enumerate() {
+            if !row.speed.is_finite() || row.speed <= 0.0 || (index > 0 && row.speed <= previous) {
+                return Err("drag row speeds must be finite, positive and increasing".into());
+            }
+            previous = row.speed;
+            if row.spin_points.len() < 2
+                || row.spin_points.len() != row.cd_values.len()
+                || row
+                    .spin_points
+                    .iter()
+                    .chain(&row.cd_values)
+                    .any(|v| !v.is_finite() || *v < 0.0)
+                || row.spin_points.windows(2).any(|v| v[1] <= v[0])
+            {
+                return Err("drag row spin points and CD values must be valid curves".into());
+            }
+        }
+        previous = 0.0;
+        for (index, row) in self.magnus_rows.iter().enumerate() {
+            if !row.speed.is_finite() || row.speed <= 0.0 || (index > 0 && row.speed <= previous) {
+                return Err("Magnus row speeds must be finite, positive and increasing".into());
+            }
+            previous = row.speed;
+            if [row.m1, row.s, row.omega_b, row.a, row.b, row.c]
+                .iter()
+                .any(|v| !v.is_finite())
+                || row.omega_b <= 0.0
+            {
+                return Err("Magnus row coefficients must be finite with omega_b > 0".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 impl PhysicsProfile {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1 {
@@ -186,6 +274,9 @@ impl PhysicsProfile {
                 .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
         {
             return Err("invalid table impact-speed curves".into());
+        }
+        if let Some(tables) = &self.aero_tables {
+            tables.validate()?;
         }
         for rubber in self.rubber_presets.values() {
             rubber.validate()?;
