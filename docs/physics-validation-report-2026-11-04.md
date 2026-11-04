@@ -1,7 +1,7 @@
 # 乒乓球物理实现实测验证报告
 
 - 日期：2026-11-04
-- 分支：`physics/measured-calibration`
+- 分支：`feat/measured-physics-calibration`
 - 当前工作树：`measured-v4`（见本分支最新提交）
 - 运行时 profile：`physics_profiles/measured-v4.json`（schema v1）
 - 物理后端：Rust GDExtension（`PingPongPhysics` + `RustBallKernel` + `RustSoftNet`），无 GDScript 回退
