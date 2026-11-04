@@ -33,16 +33,16 @@ func _run() -> void:
 	_check("effective profile accepted by serde", bool(native.load_profile_json(original)))
 	var parsed: Variant = JSON.parse_string(original)
 	_check("profile schema normalized", int(parsed["schema_version"]) == 1)
-	_check("measured-v4 profile loaded", str(parsed["profile_id"]) == "measured-v4")
+	_check("measured-v5 profile loaded", str(parsed["profile_id"]) == "measured-v5")
 	_check("measured aero tables loaded", parsed.has("aero_tables") 			and (parsed["aero_tables"]["drag_rows"] as Array).size() == 4 			and (parsed["aero_tables"]["magnus_rows"] as Array).size() == 6)
 	var normalized_original := str(native.profile_json())
 	_check("invalid schema rejected atomically", not bool(native.load_profile_json('{"schema_version":2}')) and str(native.profile_json()) == normalized_original)
 	_check("invalid curve rejected", not bool(native.load_profile_json('{"drag_speed_points":[0,0]}')))
 
 	var acceleration: Vector3 = GameConstants.air_acceleration(Vector3(6, 0, 0), Vector3.ZERO)
-	_check("air coefficients exact", acceleration.distance_to(Vector3(-3.649358, -9.80665, 0)) < 0.00001)
+	_check("air coefficients exact", acceleration.distance_to(Vector3(-4.170695, -9.80665, 0)) < 0.00001)
 	var bounce: Dictionary = GameConstants.table_bounce(Vector3(0, -4, 0), Vector3.ZERO)
-	_check("table normal restitution exact", (bounce["velocity"] as Vector3).distance_to(Vector3(0, 3.706667, 0)) < 0.00001)
+	_check("table normal restitution exact", (bounce["velocity"] as Vector3).distance_to(Vector3(0, 3.615467, 0)) < 0.00001)
 	var contact := GameConstants.rubber_contact(Vector3.LEFT, Vector3(8, 2, 1), Vector3.ZERO, Vector3.ZERO, GameConstants.rubber_preset("balanced"))
 	_check("rubber response metadata", bool(contact["valid"]) and float(contact["normal_speed"]) == 8.0 and (contact["velocity"] as Vector3).x < 0.0)
 	_check("rubber preset values", is_equal_approx(float(GameConstants.rubber_preset("hard")["friction"]), 0.60))
@@ -100,6 +100,8 @@ func _test_facade_profile_loading(original: String) -> void:
 	_check("facade native profile synchronized", str(NativePhysics.kernel().profile_id()) == "facade-test")
 	var curve_bounce := GameConstants.table_bounce(Vector3(0, -5, 0), Vector3.ZERO)
 	_check("facade uses selected table curve", absf((curve_bounce["velocity"] as Vector3).y - 4.25) < 0.00001)
+	_test_facade_default_completion(path)
+	_test_drag_tail(path, original)
 	file = FileAccess.open(path, FileAccess.WRITE)
 	file.store_string(original)
 	file.close()
@@ -107,3 +109,66 @@ func _test_facade_profile_loading(original: String) -> void:
 	var absolute := ProjectSettings.globalize_path(path)
 	if absolute.begins_with(ProjectSettings.globalize_path("user://")) and absolute.get_file() == "native_physics_test_%d.json" % OS.get_process_id():
 		DirAccess.remove_absolute(absolute)
+
+
+func _test_facade_default_completion(path: String) -> void:
+	var legacy: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://physics_profiles/default-v1.json"))
+	legacy["schema_version"] = int(legacy["schema_version"])
+	legacy.erase("rubber_presets")
+	var fixtures := [
+		legacy,
+		{"profile_id": "partial-rubber", "rubber_presets": {"hard": {"name": "HARD", "friction": 0.9}}},
+		{"profile_id": "linear-only", "rubber_presets": {"balanced": {"restitution_slope_per_m_s": -0.02}}},
+		{"profile_id": "damping-only", "rubber_presets": {"balanced": {"spin_damping": 0.8}}},
+	]
+	var direct: Variant = ClassDB.instantiate(&"PingPongPhysics")
+	for fixture: Dictionary in fixtures:
+		var text := JSON.stringify(fixture)
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		file.store_string(text)
+		file.close()
+		var label := str(fixture["profile_id"])
+		_check(label + " accepted directly and through facade", bool(direct.load_profile_json(text)) and NativePhysics.load_profile(path))
+		var expected: Dictionary = JSON.parse_string(str(direct.profile_json()))
+		expected["schema_version"] = int(expected["schema_version"])
+		var actual := NativePhysics.profile()
+		actual.erase("calibration")
+		_check(label + " complete physics profile matches Rust defaults", actual == expected)
+		for preset_name in ["balanced", "hard", "soft", "missing"]:
+			var native_rubber: Dictionary = direct.rubber_preset(preset_name)
+			var facade_rubber := NativePhysics.rubber_preset(preset_name)
+			_check(label + " " + preset_name + " defaults match", facade_rubber == native_rubber)
+			var native_contact: Dictionary = direct.rubber_contact(Vector3.LEFT, Vector3(8, 2, 1), Vector3(100, 70, 30), Vector3.ZERO, native_rubber)
+			var facade_contact := GameConstants.rubber_contact(Vector3.LEFT, Vector3(8, 2, 1), Vector3(100, 70, 30), Vector3.ZERO, facade_rubber)
+			_check(label + " " + preset_name + " contact matches direct Rust", (native_contact["velocity"] as Vector3).distance_to(facade_contact["velocity"]) < 0.000001 and (native_contact["spin"] as Vector3).distance_to(facade_contact["spin"]) < 0.000001)
+		var balanced := NativePhysics.rubber_preset("balanced")
+		if label == "linear-only":
+			_check("linear model does not opt into spin damping", balanced.has("restitution_slope_per_m_s") and not balanced.has("spin_damping"))
+		elif label == "damping-only":
+			_check("spin damping does not opt into linear restitution", balanced.has("spin_damping") and not balanced.has("restitution_slope_per_m_s"))
+		else:
+			_check(label + " preserves legacy optional fields", not balanced.has("restitution_slope_per_m_s") and not balanced.has("spin_damping"))
+
+
+func _test_drag_tail(path: String, original: String) -> void:
+	var candidate: Dictionary = JSON.parse_string(original)
+	candidate["schema_version"] = int(candidate["schema_version"])
+	candidate["aero_tables"]["drag_rows"] = [
+		{"speed": 12.5, "spin_points": [0.0, 2.0], "cd_values": [0.5, 0.8]},
+		{"speed": 17.5, "spin_points": [0.0, 2.0], "cd_values": [0.45, 0.2]},
+	]
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(candidate))
+	file.close()
+	_check("declining drag tail profile accepted", NativePhysics.load_profile(path))
+	var no_energy_added := true
+	for speed in [17.5, 20.0, 25.0, 30.0, 42.0]:
+		var velocity := Vector3(speed, 0, 0)
+		for ratio in [0.0, 0.5, 1.0, 1.5, 2.0]:
+			var spin := Vector3(0, 0, ratio * speed / GameConstants.BALL_RADIUS)
+			var aero := GameConstants.air_acceleration(velocity, spin) - GameConstants.GRAVITY
+			no_energy_added = no_energy_added and aero.is_finite() and aero.dot(velocity) <= 0.000001
+	_check("extrapolated drag never supplies kinetic energy", no_energy_added)
+	var high_spin := Vector3(0, 0, 3000)
+	_check("negative extrapolation is bounded at zero", is_zero_approx(GameConstants.drag_coefficient(30.0, high_spin)))
+	_check("positive extrapolation is preserved", absf(GameConstants.drag_coefficient(30.0) - 0.325 * GameConstants.AIR_DRAG_PER_CD) < 0.000001)

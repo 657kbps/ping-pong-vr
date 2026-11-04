@@ -1,430 +1,160 @@
-# 乒乓球物理实现实测验证报告
+# 乒乓球物理实现实测验证报告（measured-v5）
 
-- 日期：2026-11-04
-- 分支：`feat/measured-physics-calibration`
-- 当前工作树：`measured-v4`（见本分支最新提交）
-- 运行时 profile：`physics_profiles/measured-v4.json`（schema v1）
-- 物理后端：Rust GDExtension（`PingPongPhysics` + `RustBallKernel` + `RustSoftNet`），无 GDScript 回退
-- 参考数据目录：`reference_data/table_tennis/`（本地忽略，约 350 MB）
-- 自动验证报告：`tests/results/measured-physics-validation.json`（由 [validate_measured_physics.py](../tools/validate_measured_physics.py) 生成）
+日期：2026-11-04。分支：`feat/measured-physics-calibration`。当前默认为 [measured-v5.json](../physics_profiles/measured-v5.json)，schema v1，球、预测、球拍接触与软网使用 Rust 原生物理。原始数据保存在本地 `reference_data/table_tennis/`，拟合与验证输出保存在 Git 忽略的 `tests/results/`，均不随源码提交。
 
-> 结论先行：这是一份 **“测量锚定 + 留出集核对”** 报告，不是经过独立设备复现的最终数字孪生。胶皮法向 COR 和台面低速 COR 的拟合质量较好；空气阻力低速段已用 AIMY 修正，高速度段已用 TT3D 完整飞行段校正并把 1.8 m 速度衰减对齐到参考；高速段与 JSTAGE 实验仍存在冲突，Magnus 绝对幅值仍缺少独立真值。
+当前证据支持胶皮法向模型和低速台面数量级；AIMY 低速阻力修正改善内部留出的中位数，但尾部误差仍很大。高速 CD、Magnus 绝对幅值、10 m/s 以上台面法向撞击和头显端效果尚未完成独立实测验收。
 
-## 1. 验证范围
+## 1. 撤回旧 v4 的错误声明
 
-本报告验证当前 Rust 原生物理在以下九个方面的实现：
+本报告替换旧版同名报告，明确更正以下结论：
 
-1. 球和球台的固定几何/质量参数
-2. 空气阻力 `CD(Re, SpinRatio)`
-3. Magnus 力 `CM(v, |omega|)`
-4. 球台法向恢复系数 `e`
-5. 球台摩擦系数 `mu`
-6. 胶皮法向恢复系数
-7. 胶皮切向响应 / 自旋阻尼
-8. 自旋衰减
-9. 端到端飞行和 AI 行为回归
+1. **PMC 台面公式的材质和速度单位错误。** 原图红色塑料球线为 `e=1.0002-0.0058*vn_kmh`，即 `e=1.0002-0.02088*vn_mps`。旧版使用了另一个材质的公式，并把 km/h 当成 m/s；“10–30 m/s 高速台面实测先验”的说法撤回。
+2. **高速 CD 的 1.55 倍不是可复现的拟合结果。** 旧工具把推荐值写死，无法支持报告中“TT3D 分段中位数 1.3–1.5”的解释。v5 保留 Sony 高速 CD，系数为 1.00，不拟合 1.8 m 的文献摘要。
+3. **旧 AIMY 工具没有实现所声称的 80/20 留出。** 旧版 8.0 mm 指标来自全量筛选样本、短窗口、每坐标 RMSE，还按模型预测误差删样本，不能作为独立 test 指标。新工具重新固定分组和质量筛选，用未来样本的三维欧氏位置 RMSE 评分。
+4. **TT3D raw/eval 不等于已证实独立的训练/留出录制。** 两者可能来自相同录制，本报告仅称为数据子集。胶皮数据的官方 train/test 分割仍保留其原有意义。
+5. **不继承旧回归数量和性能数字作为 v5 的结论。** 断言、warning、进程退出和性能结果必须核对本轮构建后的日志；通过软件回归也不证明真实轨迹已标定完成。
 
-不验证：
+## 2. 数据与用途
 
-- OpenXR 追踪延迟、头显端手感、音频和触觉主观效果
-- PICO 真机的持续帧率
-- 未公开的 Sony AI residual neural network 或原始 277 场比赛轨迹
-
-## 2. 数据清单与证据等级
-
-| 数据 | 类型 | 本地位置/来源 | 本报告用途 |
-| --- | --- | --- | --- |
-| Sony AI 职业比赛拟合 | B：大样本拟合 | [arXiv:2606.28805](https://arxiv.org/abs/2606.28805)，`measurements/05–08` | `CD(Re,Sp)`、`CM(v,ω)`、球拍 `es` 先验 |
-| JSTAGE 2016 风洞/飞行实验 | A：直接测量 | `measurements/03`，[J-STAGE](https://doi.org/10.1299/jsmemecj.2016.j2340102) | 高速 `CD` 趋势对照 |
-| TT3D 200 Hz 三维轨迹 | A：直接测量/派生 | `datasets/TT3D_*`、`measurements/15*` | 台面反弹 `e` 的 train/eval 验证 |
-| PMC 2017 台面反弹 | A：1000 fps 实验 | `measurements/09`，[PMC5304273](https://pmc.ncbi.nlm.nih.gov/articles/PMC5304273/) | 10–30 m/s 台面 `e` 先验和高速度段 |
-| ITTF T3 / 规则 | A：官方标准 | `measurements/01–02` | 球尺寸、质量、球台反弹标准 |
-| `tt_rackets_bounce` | A：8194 次真实碰撞 | `datasets/tt_rackets_bounce`，[arXiv:2604.11349](https://arxiv.org/abs/2604.11349) | 胶皮法向/切向参数，官方 train/test 分割 |
-| PLOS 2024 球弹性 | A：9 种球实测 | `datasets/PLOS2024_ball_elasticity`、`measurements/19` | 球间 COR 差异参考 |
-| AIMY 发射轨迹 | A：3250 条真实发射轨迹 | `datasets/AIMY_trajectories`，[DOI:10.17617/3.BIVUVL](https://doi.org/10.17617/3.BIVUVL) | 低速零旋阻力修正、高轮速差旋转趋势 |
-| ISJOS 2021 球拍 COR | A：1.4–20.2 m/s 高速相机 | [ISJOS PDF](https://www.isjos.org/pdfs/ISJOS_v15_p2.pdf) | 高速球拍 COR 独立对照 |
-
-## 3. 验证方法
-
-### 3.1 台面 rebound
-
-对 TT3D 的每个反弹事件定义：
-
-```text
-e = vz_after / (-vz_before)
-```
-
-`measurements/15_TT3D_table_bounce_events.csv` 把 TT3D 分为：
-
-- `raw`：839 次反弹，用作模型训练段
-- `eval`：137 次反弹，用作留出段
-- 全部事件的采样率约 200 Hz，法向撞击速度约 0.4–3.2 m/s
-
-模型曲线为 `table_speed_points` / `table_restitution_values` 的分段线性插值。报告同时比较常数 `e=0.915` 基线。
-
-### 3.2 胶皮 COR 和切向接触
-
-`tt_rackets_bounce/data` 自带 `train` / `test` 文件。法向模型：
-
-```text
-e = e0 + slope * |vn|
-```
-
-只用 train 拟合 `e0/slope`，在 test 上报告：
-
-- `cor_rmse`：法向恢复系数 RMSE
-- `contact_score`：由 `vx/vy/vz` 和 `wx/wy/wz` 组成的归一化接触残差（速度除以 2 m/s，转速除以 80 rad/s，越低越好）
-
-切向模型使用当前运行时的薄壳接触模型：
-
-```text
-relative = v_ball + omega x (-r*n) - v_paddle
-tangent   = relative - n*(relative·n)
-delta     = -tangent * (1 + lateral_restitution)
-|delta|  <= 2.5 * friction * (1 + e) * |normal_speed|
-```
-
-在 train 上拟合 `friction`、`lateral_restitution`；`spin_damping` 取 Sony AI 的 `es=0.805`，在 test 上评估。
-
-### 3.3 AIMY 零旋飞行
-
-从 AIMY HDF5 的 `originals` 中选出三轮轮速完全相同的轨迹（零旋）。每条轨迹：
-
-- 截取稳定飞行段，去掉发射起始和接触前 3 个样本
-- 只取前 40 个样本（约 0.2 s）作为验证窗口
-- 对前 15 个样本做局部二次拟合，得到初始位置和速度
-- 用当前 profile 的空气阻力做零旋自由飞行仿真
-- 计算三维位置 RMSE
-- 按轨迹 80/20 分割；0.70 的缩放值来自 train 搜索，test 只用于报告
-
-### 3.4 飞行衰减
-
-对初速 10/15/20/25 m/s、初转速 100 rps 的球，在无接触条件下仿真 1.8 m 飞行，比较：
-
-- 速度损失
-- 转速损失
-
-参考值为 2002 ISBS 实测：1.8 m 后速度约降低 29%，转速约降低 3.5%。
-
-## 4. 实测结果
-
-### 4.1 球和球台固定参数
-
-| 项目 | 实现值 | 标准值/实测值 | 结论 |
-| --- | ---: | ---: | --- |
-| 球直径 | 40 mm | 40 mm（非赛璐珞单球 40.00–40.60 mm） | 符合 |
-| 球质量 | 2.7 g | 2.67–2.77 g | 符合 |
-| 球惯量 | `2/3 m r²` | 薄壳球近似 | 合理近似 |
-| 台长 / 台宽 | 2.74 / 1.525 m | ITTF 标准 | 符合 |
-| 台高 / 网高 | 0.76 / 0.1525 m | ITTF 标准 | 符合 |
-
-### 4.2 空气阻力
-
-当前 `measured-v4` 的 `CD` 表（零旋）：
-
-| 速度 | 当前 CD | Sony 原始 CD | 说明 |
-| ---: | ---: | ---: | --- |
-| 2.5 m/s | 0.385 | 0.550 | AIMY 低速修正后 |
-| 6 m/s | 0.356 | 0.508 | 用于普通推挡/弧圈低速段 |
-| 7.5 m/s | 0.343 | 0.490 | AIMY 低速修正后 |
-| 10 m/s | 0.536 | 0.470 | 过渡段，受高速度段修正影响 |
-| 12.5–17.5 m/s | 0.729 | 0.470 | TT3D 完整飞行段修正 |
-| 20 m/s 以上 | 0.729 | 0.470（Sony 外推） | TT3D 高速段修正，1.8 m 衰减对齐 ISBS |
-| 30 m/s | 0.729 | 0.470（Sony 外推） | 高速段仍为外推，无独立原始事件 |
-
-运行时换算：
-
-```text
-k = 0.5 * rho * CD * A / m = 0.28507044 * CD   [1/m]
-a_drag = -k * |v| * v
-```
-
-AIMY 零旋验证：
-
-| 模型 | 位置 RMSE 中位数 | p90 | 说明 |
-| --- | ---: | ---: | --- |
-| 旧一维曲线 | 10.9 mm | 63.7 mm | 旧 `default-v1` |
-| `measured-v1` | 9.6 mm | 52.9 mm | Sony 表，未做低速修正 |
-| `measured-v4` | **8.0 mm** | **56.6 mm** | AIMY 80/20 分割，0.70 缩放 |
-
-解释：
-
-- AIMY 的绝对误差仍包含发射初始状态拟合误差、约 200 Hz 采样和轨迹噪声；
-- v4 的中位误差低于旧一维曲线，但 p90 仍然有约 56 mm；
-- 低速段非单调 `CD`（10–12.5 m/s 过渡）是 2.5/7.5 行整体缩放造成的副作用，后续应改成连续修正曲线。
-
-高速阻力对照 JSTAGE：
-
-- JSTAGE 2016 在约 15.1 m/s、零旋附近给出 `CD≈0.421`；
-- 在约 33.9 m/s、自旋比约 0.48 时给出 `CD≈0.354`；
-- `measured-v4` 在 15 m/s 为 `CD=0.729`（TT3D 完整飞行段修正）；JSTAGE 在 15.1 m/s 给出约 0.421。两者方向相反，说明 TT3D 的未测自旋/跟踪误差与 JSTAGE 风洞条件存在冲突；高速 `CD` 仍不能视为最终结论。
-
-### 4.3 Magnus 力
-
-当前 `CM(v, |omega|)` 完全采用 Sony AI 表：
-
-| 速度 | 线性段参数（m1,s,ω_b） | 二次段（a,b,c） |
-| ---: | --- | --- |
-| 2.0 | 0, 0.08, 150 | -1.852e-7, -1.296e-4, 0.0983 |
-| 7.5 | -8.0e-4, 0.37, 350 | -2.0e-7, 1.70e-4, 0.0587 |
-| 10.5 | -6.58e-4, 0.375, 440 | -2.604e-7, 3.646e-4, -0.0225 |
-| 17.0 | -4.48e-4, 0.371, 650 | -1.0e-7, 2.30e-4, -0.0375 |
-
-运行时：
-
-```text
-a_M = C_M(v, |omega|) * rho * V / m * (omega x v)
-```
-
-`rho * V / m ≈ 0.01520376`。
-
-AIMY 旋转趋势：
-
-| 分组 | 横向加速度中位数 |
-| --- | ---: |
-| 等轮速/零旋 | 3.06 m/s² |
-| 高轮速差 | 3.45 m/s² |
-
-高轮速差组确实表现出更大的横向加速度，方向和量级与 Magnus 项一致；但 AIMY 没有直接转速标签，不能据此验证 `CM` 的绝对幅值。**结论：方向性 sanity check 通过，绝对系数未独立验证。**
-
-### 4.4 台面法向恢复系数
-
-当前曲线：
-
-| 法向撞击速度 | e |
-| ---: | ---: |
-| 0 m/s | 0.900 |
-| 2 m/s | 0.920 |
-| 5 m/s | 0.930 |
-| 10 m/s | 0.946 |
-| 15 m/s | 0.898 |
-| 20 m/s | 0.850 |
-| 25 m/s | 0.802 |
-| 30 m/s | 0.754 |
-| 42 m/s | 0.700 |
-
-TT3D 留出验证：
-
-| 数据段 | 事件数 | RMSE | MAE | bias |
-| --- | ---: | ---: | ---: | ---: |
-| `raw` 训练段 | 839 | 0.063 | 0.048 | -0.002 |
-| `eval` 留出段 | 137 | **0.055** | 0.044 | +0.006 |
-| 全部 | 976 | 0.062 | 0.048 | -0.001 |
-
-常数 `e=0.915` 在 eval 段 RMSE 为 **0.0544**，与当前曲线的 0.0548 基本相同。原因是 TT3D 的法向速度只有约 0.4–3.2 m/s，低速度段数据离散本身就有 0.055 左右的 RMSE。**当前曲线的价值主要在 10–30 m/s 高速段，不是低速度段的拟合改进。**
-
-与标准的对照：
-
-- ITTF 30 cm 落台标准反推 `e≈0.876`；
-- TT3D 中位 `e≈0.922`；
-- 当前曲线在 2.43 m/s 为 `e≈0.921`，更接近 TT3D，而不是 ITTF 单点标准；
-- 这说明 ITTF 标准、TT3D 器材/球和实验条件之间存在差异，不能同时精确满足。
-
-高速台面：
-
-- PMC 2017 的 1000 fps 回归提供 10 / 15 / 20 / 25 / 30 m/s 的 `e` 值（0.946 / 0.898 / 0.850 / 0.802 / 0.754），当前 profile 已使用；
-- 但原始 PMC 逐次事件不在本地，10–30 m/s 仍是“回归先验”，不是独立原始数据。
-- `10_table_bounce_PMC2017_shot_conditions.csv` 是发球/扣杀/拉球的工况汇总，不是可直接当法向 COR 的独立事件；报告不把它当作高速验证集。
-
-### 4.5 球台摩擦
-
-当前使用常数 `mu=0.25`。
-
-- PMC 塑料球回归截距为 `0.2526`，当前值符合低速度截距；
-- PMC 的摩擦斜率使用接触点切向速度 `vcp`，不是法向速度；把斜率直接映射到 `table_speed_points`（法向速度轴）会引入物理错误，因此没有使用；
-- 目前没有独立测量验证恒定 `mu=0.25` 在高速或强旋条件下的误差。
-
-### 4.6 胶皮法向 COR
-
-当前预设：
-
-| 预设 | e0 | slope | e(5 m/s) | e(10 m/s) |
-| --- | ---: | ---: | ---: | ---: |
-| SOFT | 0.813 | -0.0179 | 0.723 | 0.634 |
-| BALANCED | 0.870 | -0.0185 | 0.778 | 0.685 |
-| HARD | 0.917 | -0.0217 | 0.809 | 0.700 |
-
-`tt_rackets` test 分割：
-
-| 配置 | 映射预设 | n | 法向 COR RMSE | 接触综合 score |
-| --- | --- | ---: | ---: | ---: |
-| racket_01（反胶进攻 2.1） | HARD | 199 | **0.024** | 0.193 |
-| racket_02（反胶全能 1.8） | BALANCED | 156 | **0.024** | 0.176 |
-| racket_03（反胶防守 2.1） | BALANCED | 154 | 0.035 | 0.200 |
-| racket_04（反胶防守 1.8） | SOFT | 165 | 0.031 | 0.174 |
-| racket_09（反胶全能 2.1） | BALANCED | 153 | 0.026 | 0.203 |
-| 合计/平均 | — | 827 | — | **0.190** |
-
-旧线性模型对照组（同一原始 CSV、R04/R01）的 RMSE 约 0.066–0.070；新模型改善约 55–65%。
-
-独立高速核对：
-
-- ISJOS 2021 的球拍法向 COR 拟合为 `e = -0.019u + 0.87`（1.4–20.2 m/s）；
-- 当前 HARD 在 20 m/s 为 `0.917 - 0.0217×20 = 0.483`；
-- ISJOS 线性式在 20 m/s 为 `0.49`；
-- 两者一致，说明硬胶高速外推方向合理。
-
-注意：`tt_rackets` 是特定胶皮/底板组合；SOFT/BALANCED/HARD 是产品预设映射，不是对每一种真实胶皮的直接复刻。
-
-### 4.7 胶皮切向模型
-
-拟合结果（train 拟合 / test 评估）：
-
-- `friction = 0.60`
-- `lateral_restitution = 0.65`
-- `spin_damping = 0.805`（Sony AI `es`）
-
-test 接触综合 score 约 **0.19**（越低越好）。该分数包含：
-
-```text
-velocity residual / 2 m/s
-spin residual / 80 rad/s
-```
-
-它不是“速度 RMSE”，不能直接和米/秒比较。切向模型仍然是简化模型：
-
-- 没有显式拟合 `throw_coefficient`；
-- 没有区分滑动/滚动状态；
-- 没有对 pips、防弧胶等非反胶做独立预设；
-- `lateral_restitution` 和 `friction` 在当前模型里是有效集总参数，不是材料常数。
-
-### 4.8 自旋衰减与飞行衰减
-
-当前 `spin_decay = 0.30 s^-1`。
-
-| 初速 | 1.8 m 后速度损失 | 转速损失 |
-| ---: | ---: | ---: |
-| 10 m/s | 21.1% | 6.0% |
-| 15 m/s | 27.7% | 4.2% |
-| 20 m/s | **28.6%** | **3.2%** |
-| 25 m/s | 30.1% | 2.6% |
-
-2002 ISBS 参考为速度损失约 **29%**、转速损失约 **3.5%**。`measured-v4` 在 20 m/s 的速度损失为 **28.6%**，已基本对齐；这是 P0 的主要完成标志。但 15 m/s 以上的 `CD` 同时与 JSTAGE 风洞值冲突，因此“速度衰减拟合对齐”不等于“高速阻力物理解释已经闭合”。
-
-### 4.9 端到端行为回归
-
-这些测试验证“程序行为”，不是物理真值：
-
-| 套件 | 检查数 | 失败 |
-| --- | ---: | ---: |
-| `native_physics_test` | 37 | 0 |
-| `physics_test` | 99 | 0 |
-| `hit_lab` | 102 | 0 |
-| `ai_test` | 199 | 0 |
-| `native_soft_net_test` | 62 | 0 |
-| `runtime_test` | 125 | 0 |
-| 其余 12 个 Godot 套件 | 649 | 0 |
-| **合计** | **1273** | **0** |
-
-Rust：
-
-- `cargo test --workspace`：43 项通过。
-
-完整批量 runner 偶尔会在 headless 环境输出既有的 Jolt job-system warning 并被 runner 标红，但这不是物理断言失败；本报告采用检查项本身的 0 failures 统计。单独重跑 `runtime_test` 和 `ai_test` 可以干净通过。
-
-AI `high_arc` 已在 `measured-v4` / 低阻力 0.70、高速度段 1.55 下重标定：
-
-- 夹具从 `(5.0, 3.2, 0.0)` 调整为 `(4.5, 3.2, 0.0)`；
-- AI 对下降中的高球允许最高 `2.10 m` 的接球窗口（正常球仍为 `1.95 m`）；
-- ROOKIE / NORMAL / PRO / MASTER 四个难度全部通过；
-- 旧日志 `log_net_clip_38s` 在当前物理下变为过网，标记为 `log_net_clear_38s`；`log_net_clip_73s` 仍是真实擦网回归。
-
-## 5. 综合评级
-
-| 子系统 | 评级 | 依据 |
+| 数据 | 当前用途 | 不支持的结论 |
 | --- | --- | --- |
-| 球/球台固定参数 | A：可复现标准值 | ITTF T3 / 规则 |
-| 胶皮法向 COR | A-：train/test 留出通过 | test RMSE 0.024–0.035 |
-| 台面低速 COR | B+：留出误差与数据离散同量级 | TT3D eval RMSE 0.055 |
-| 低速空气阻力 | B：AIMY 留出中位 8.0 mm | p90 56.6 mm，仍有尾部误差 |
-| 球台高速 COR | C+：回归先验，无原始留出集 | PMC 回归 10–30 m/s |
-| 胶皮切向响应 | C+：有效模型拟合，物理可解释性有限 | contact score 0.19 |
-| Magnus 绝对幅值 | C：仅方向/趋势 sanity check | AIMY 无直接转速真值 |
-| 飞行速度衰减 | B+：与 1.8 m 参考对齐 | 28.6% vs 参考 29%；但高速 CD 与 JSTAGE 冲突 |
-| 端到端游戏行为 | A-：native 回归稳定 | 1273 项检查 0 失败 |
+| [Sony AI 气动建模](https://arxiv.org/abs/2606.28805) | CD/CM、法向轴自旋保持率的文献先验 | 已独立复现其比赛原始数据或学习残差网络 |
+| [AIMY 发射轨迹](https://doi.org/10.17617/3.BIVUVL) | 等轮速代理下的低速 CD 训练和内部留出评分 | 直接旋转真值、全速域 CD/CM 标定 |
+| TT3D 200 Hz 三维轨迹 | 低速台面 COR；未知自旋条件下的飞行诊断 | 高速阻力或 CM 已独立识别 |
+| [PMC 2017 图 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC5304273/#j_hukin-2017-0004_fig_001) | 塑料球 5–10 m/s 法向恢复系数先验 | 10–30 m/s 的原始逐次撞击验证 |
+| [tt_rackets_bounce](https://arxiv.org/abs/2604.11349) | 胶皮官方 train 衍生预设、官方 test 接触核对 | 项目中全部真实球拍器材的精确重建 |
+| 2002 ISBS 1.8 m 衰减摘要 | 给定场景下的数量级对照 | 当前 CD 必须达到 29% 速度损失 |
 
-## 6. 主要缺口与优化优先级
+公开数据在此前开发中已反复查看。以下确定性 test 是 **reproducible internal holdout（可复现的内部留出）**，不是全新外部数据；需要新采集、冻结后不再调参的录制才能进一步验证泛化能力。
 
-### P0：速度衰减（已完成本轮）
+## 3. 拟合、分割与误差定义
 
-`measured-v4` 把 12.5/17.5 m/s 的 `CD` 行从 Sony 基准上调 1.55×，使 20 m/s、1.8 m 的速度损失从 19.7% 提升到 **28.6%**，对齐 2002 ISBS 的约 29%。该因子来自 TT3D 完整自由飞行段拟合的高速度段中位数（6–12 m/s 约 1.3–1.5），并用 1.8 m 参考做最终取舍。
+[measured_flight.py](../tools/measured_flight.py) 为 [fit_flight_drag.py](../tools/fit_flight_drag.py) 和 [validate_measured_physics.py](../tools/validate_measured_physics.py) 提供相同的 cohort 准备与评分。
 
-仍建议继续做：
+- AIMY 使用全部五个 `launch_param` 为组键；TT3D 使用整份 recording 为组。`flight-groups-v1` 对 `version:group` 做 SHA-256，前 64 位模 5 等于零为 test，其余为 train。同组重复轨迹及分段不会跨集合。
+- AIMY 等轮速容差、有限值、时长 0.15–0.65 s、采样缺口、前缀跟踪残差和速度突变用于质量筛选。它们不依赖候选 profile 的预测误差。每个被接受样本和拒绝原因均在 manifest 中记录。
+- AIMY 原来的 Z=0.775 m 截断低于实际球心落台高度，会漏掉接触；当前使用 Z=0.82 m 预接触缓冲并再去除接触前样本。TT3D 排除低高度接触区域和时间缺口。
+- 前 15 个样本通过二次拟合确定初始位置和速度，评分只使用第 16 个及之后的未来样本。每段指标为 `sqrt(mean(||p_sim - p_obs||^2))`；报告统计各段中位数、p90 和最大值。长时段与坐标定义均不同，禁止与旧版 8 mm 直接作优劣比较。
+- 低速 CD 只在 AIMY train 上用逐段等权的 Huber 损失选择。网格 0.50–1.50、步长 0.05，本轮选择 **0.80**；高速 CD 系数固定 **1.00**。CM 不参与搜索。
+- 气动输入来自 Sony 基线；胶皮和自旋衰减保留 v4 接触配置，并修正台面单位。候选包含 calibration 元数据与 cohort manifest 哈希，便于审计配置来源。
 
-1. 用 AIMY 与 TT3D 的完整飞行段拟合连续的速度修正曲线，而不是两个分段常数；
-2. 复核 2002 数据的初始速度和测量距离；
-3. 用独立的高速风洞/飞行数据解决 TT3D 与 JSTAGE 的 `CD` 冲突；
-4. 在新数据到来前，把 15 m/s 以上的 `CD` 标为“多源冲突/待定”，不要对外声称已定标。
+本轮 `--native-cli` 验证调用 Rust CLI 的实际 `integrate_flight` 内核，Python 负责数据准备与误差汇总。纯 Python 零旋仿真用于训练搜索和快速诊断；[本轮 Python 回归日志](../tests/results/measured-v5-python-tests.log)确认完整零旋轨迹的 Python/Rust 比较通过，绝对容差为 `1e-10`。测试命令必须设置 `NATIVE_PHYSICS_CLI`，否则此项会跳过。为避免 JSON 时间戳的微小解析漂移改变 1 ms 子步数量，CLI 已启用 `serde_json` 的 `float_roundtrip` 精确浮点往返解析。上述检查证明软件一致性，不证明真实物理精度。
 
-### P1：高速台面数据
+## 4. AIMY：中位改善，尾部仍失败
 
-当前高速台面 e 是 PMC 回归值，不是原始逐次事件。建议：
+本轮固定 cohort 为 356 条：281 train、75 test；每段约 0.17–0.42 s。下表来自 [v5 Rust 验证](../tests/results/measured-v5-validation.json)与 [Sony 基线 Rust 验证](../tests/results/sony-native-validation.json)，均调用实际 `integrate_flight` 内核。v5 的 `matches_fitted_cohort=true`，两份报告记录的 cohort 哈希一致；基线气动配置为未缩放的 [measured-v1.json](../physics_profiles/measured-v1.json)。
 
-- 用 1000 fps 或更高帧率相机采集 10–30 m/s 法向弹跳；
-- 或寻找公开原始数据（每球质量、球台、入射角、转速和前后速度）；
-- 在获得数据前，报告必须把 10–30 m/s 标成“先验”，不能标成“已验证”。
+| 分割 | 条数 | Sony 基线中位数 / p90 | 旧 v4 中位数 / p90 | v5 中位数 / p90 |
+| --- | ---: | ---: | ---: | ---: |
+| train | 281 | 24.03 / 132.91 mm | 19.23 / 145.36 mm | 19.64 / 139.91 mm |
+| test | 75 | 26.02 / 163.69 mm | 18.37 / 175.52 mm | 20.43 / 172.01 mm |
 
-### P1：旋转气动项
+相对 Sony 基线，v5 的 test 中位数改善约 21%，但 p90 增加约 8.3 mm，最大误差约 **360 mm**。同一 cohort 上的[旧 v4 Rust 复算](../tests/results/measured-v4-native-validation.json)则显示：v5 的 test 中位数由 18.37 mm 增至 20.43 mm，p90 由 175.52 mm 降至 172.01 mm。v5 的选择依据是 train 上的受约束搜索、可追溯的高速先验和台面单位纠错。等轮速未必严格零旋、发射初态估计和跟踪误差都可能影响尾部，现有结果不足以分离各因素。当前参数是受约束训练目标下的折中，不能声称所有轨迹都更准确。下一轮应先检查按发射设置、速度和时长聚合的失败样本，并用新录制验证，避免根据同一 test 继续选择参数。
 
-当前 `CM` 是 Sony 表，AIMY 只能做趋势检查。建议：
+## 5. TT3D：未知旋转的诊断
 
-- 用带旋转标记球的高速相机获取直接 `omega`；
-- 或利用 AIMY 的三轮轮速反推初始角速度，并做轨迹拟合；
-- 验证 `CM` 在 100–800 rad/s、5–17 m/s 的绝对幅值。
+按整录制分组后得到 123 train、33 test 段。上述两份 Rust 验证报告在零旋假设下计算的未来三维位置 RMSE 为：
 
-### P2：胶皮切向模型
+| 分割 | Sony 基线中位数 / p90 | 旧 v4 中位数 / p90 | v5 中位数 / p90 |
+| --- | ---: | ---: | ---: |
+| train | 76.22 / 121.40 mm | 80.78 / 140.35 mm | 76.68 / 132.29 mm |
+| test | 66.83 / 124.57 mm | 73.87 / 135.82 mm | 72.85 / 129.83 mm |
 
-当前 `mu=0.60`、`lateral=0.65` 是有效集总参数。建议：
+v5 相对旧 v4 略有改善，相对 Sony 基线仍然变差。TT3D 缺少自旋真值，不能从位置残差直接把差异都解释为 CD；新工具没有用这些结果拟合高速行。另输出局部三次平滑后的投影诊断：
 
-- 用 tt_rackets 的 train 数据分别拟合不同胶皮类型；
-- 对 `throw_coefficient`、滑动/滚动切换和速度相关横向恢复做模型选择；
-- 用 test 分割报告速度分量和转速分量的 RMSE，而不是只看综合 score。
+```text
+CD = -((a - g) · v) / (|v|^3 * DRAG_PER_CD)
+```
 
-### P2：台面低速曲线
+理想 Magnus 加速度与速度正交，投影可以减少这项混淆，但数值微分、跟踪噪声和隐藏接触仍会影响结果，且无法确定 spin-ratio 依赖。因此它只提供后续采集和检查线索。
 
-当前 TT3D eval 的 RMSE 0.055 与常数 0.915 的 0.0544 几乎相同；曲线的主要价值在高速段。建议：
+## 6. 台面：修正材质和单位，限制覆盖范围
 
-- 保留实测低速锚点，但用单调/平滑约束避免 10–12.5 m/s 的非单调过渡；
-- 针对高速段单独建表，不要用同一组低速度事件外推。
+PMC 原图塑料球线和正文材质标签疑似交换；以图 1 红线、km/h 横轴，以及 28 km/h → 23.5 km/h 的塑料球算例为准。v5 的法向速度节点为：
 
-## 7. 复现命令
+| vn (m/s) | 0 | 2 | 5 | 7.5 | 10 | >10 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| e | 0.9000 | 0.9200 | 0.8958 | 0.8436 | 0.7914 | 0.7914 |
+
+0–2 m/s 保留 TT3D 低速锚点，2–5 m/s 连接到文献区间，5–10 m/s 使用正确塑料球图线。10 m/s 以上保持端点是明确未验证的运行时策略，不代表测得的高速规律。与同一公式逐点一致是实现检查，不是独立原始实验验证。
+
+TT3D 反弹事件的子集核对：
+
+| 子集 | n | COR RMSE | MAE | bias |
+| --- | ---: | ---: | ---: | ---: |
+| raw | 839 | 0.06334 | 0.04827 | -0.00471 |
+| eval | 137 | 0.05442 | 0.04337 | +0.00248 |
+| 全部 | 976 | 0.06217 | 0.04759 | -0.00370 |
+
+这些事件主要覆盖低法向速度，raw/eval 可能共享录制，不能把上表作为独立高速留出指标。台面 μ=0.25 保留为常数；摩擦随接触点切向速度的文献关系没有误映射到法向速度轴。
+
+## 7. 胶皮与自旋
+
+胶皮预设保留基于 `tt_rackets_bounce` 官方 train 的法向线性模型，以及 v4 有效切向参数；本轮官方 test 核对如下：
+
+| test 子集 | 预设 | n | COR RMSE | 归一化 contact score |
+| --- | --- | ---: | ---: | ---: |
+| R01 | HARD | 199 | 0.02420 | 0.19341 |
+| R02 | BALANCED | 156 | 0.02432 | 0.17624 |
+| R03 | BALANCED | 154 | 0.03539 | 0.20031 |
+| R04 | SOFT | 165 | 0.03122 | 0.17448 |
+| R09 | BALANCED | 153 | 0.02570 | 0.20348 |
+
+总体 contact score 为 **0.18958**。`spin_damping=0.805` 来自 Sony 文献，不是本轮 AIMY 的拟合结果。归一化 contact score 将速度误差除以 2 m/s、角速度误差除以 80 rad/s，不是无单位百分比精度；应结合实际速度和转速误差解读。
+
+空气自旋衰减为 `0.30 s^-1`。指定 100 rps、1.8 m 飞行场景的结果用于数量级比较，文献摘要缺少匹配初始条件；v5 不为了获得 29% 速度损失而提高高速阻力。完整数值以本轮 [measured-v5-validation.json](../tests/results/measured-v5-validation.json) 为准。
+
+## 8. 运行时一致性与配置边界
+
+GDScript 与离线工具统一由 Rust profile parser 完成缺省字段规范化，并保留 calibration 元数据，避免相同省略字段的 profile 在游戏和校准中得到不同胶皮值。直接传入的合法配置经解析后可导出完整生效配置。
+
+CD 外推下限为零，避免非负表格在高速尾部产生负阻力。末行已达到 30 m/s 或更高时保持端点，防止错误地反向外推到固定 30 m/s。此类约束保证基本物理边界，不说明外推区域已被真实数据覆盖。
+
+本轮还修正了 AI 的 PRO 快球击球姿态滞后：[STRIKE 姿态控制](../scripts/ai_player.gd#L398)按既有球拍角速度上限转到规划拍面并保持，消除指数平滑在碰撞时残留的姿态误差。未提高球拍角速度上限，也未放宽原夹具和落台标准。该项目逻辑修复与下述 Jolt warning 分别记录。
+
+## 9. 复现与本轮执行状态
+
+从仓库根目录执行。NumPy/h5py 和本地原始数据是实测重建前提；缺少数据时 `--require-data` 必须失败，不能把 skipped 当作通过。候选和报告使用不同输出路径，均留在忽略目录：
 
 ```sh
-# 1. 生成数据验证报告（需要 h5py/numpy 读取 AIMY；缺失时只跳过 AIMY 段）
-PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py
+CARGO_HOME="$PWD/.cargo-cache" cargo build --locked --manifest-path rust/Cargo.toml \
+  -p pingpong-calibrate --release
 
-# 2. 重跑 AIMY + TT3D 完整飞行段阻力拟合
-PYTHONPATH=.tools/pylibs python3 tools/fit_flight_drag.py --profile physics_profiles/measured-v1.json
+PYTHONPATH=.tools/pylibs python3 tools/fit_flight_drag.py \
+  --profile physics_profiles/measured-v1.json \
+  --contact-profile physics_profiles/measured-v4.json \
+  --output tests/results/measured-v5-fit.json \
+  --apply-output-profile tests/results/measured-v5-candidate.json \
+  --profile-id measured-v5
 
-# 3. Rust 核心/属性测试
+PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py \
+  --profile physics_profiles/measured-v5.json \
+  --output tests/results/measured-v5-validation.json \
+  --native-cli rust/target/release/physics-calibrate --require-data
+
+NATIVE_PHYSICS_CLI="$PWD/rust/target/release/physics-calibrate" \
+  PYTHONPATH=.tools/pylibs python3 -m unittest discover -s tests -p measured_calibration_test.py
 CARGO_HOME="$PWD/.cargo-cache" cargo test --locked --manifest-path rust/Cargo.toml --workspace
+python3 scripts/build_native_physics.py linux --test
+python3 tests/run_tests.py
+python3 tests/run_tests.py --fps 72 90 120
 
-# 4. Godot 原生回归
-XDG_DATA_HOME="$PWD/.godot_appdata" python3 tests/run_tests.py
-
-# 5. 调度帧率
-XDG_DATA_HOME="$PWD/.godot_appdata" python3 tests/run_tests.py --fps 72 90 120 \
-  --suite physics_test --suite hit_lab --suite ai_test
+godot --headless --xr-mode off --path . --script tests/native_performance_probe.gd
+CARGO_HOME="$PWD/.cargo-cache" cargo bench --locked --manifest-path rust/Cargo.toml \
+  -p pingpong_core --bench physics
 ```
 
-`tools/validate_measured_physics.py` 输出 `tests/results/measured-physics-validation.json`，本报告中的 table/rubber/AIMY 数字均以该文件为本轮基准。
+测量数据与当前配置的结果见本轮 [fit 报告](../tests/results/measured-v5-fit.json)及 [validation 报告](../tests/results/measured-v5-validation.json)。本轮执行状态如下；检查数、样本量、耗时和分位数均以对应日志为准，这些本地产物不提交：
 
-## 8. 结论
+| 验证 | 本轮状态与证据 |
+| --- | --- |
+| Rust workspace | 单元、CLI、恢复、分配与性质测试成功；见 [Rust 日志](../tests/results/measured-v5-rust-tests.log) |
+| Linux release 扩展 | 重建成功；见[原生构建日志](../tests/results/measured-v5-native-build.log) |
+| Python 校准回归 | 成功，已设置原生 CLI 并执行完整轨迹一致性检查；见 [Python 日志](../tests/results/measured-v5-python-tests.log) |
+| 完整 Godot，72/90/120 FPS | 所有套件断言零失败，但 runner 返回 1；72 FPS 的 runtime 套件及三个帧率的 AI 套件出现 Jolt job-pool warning，不能报告为全绿；见[完整 Godot 日志](../tests/results/measured-v5-godot-full.log) |
+| Criterion | 基准成功运行，含旧一维配置及 v4/v5 测量配置的实际工作负载；预热、测量窗口和样本量见 [Criterion 日志](../tests/results/measured-v5-criterion.log) |
+| 桌面 profile 对照 | 同一 Rust 内核、相同 probe 下配对比较 v4/v5，未见明显性能退化；环境、CPU、引擎、预热、样本和 p95/p99 见[性能对照 JSON](../tests/results/measured-v5-performance-comparison.json) |
 
-当前实现已经做到：
+Jolt 的 `job system exceeded the maximum number of jobs` warning 可用[最小复现脚本](../tests/results/ai-v5-jolt-minimal.gd)触发：单一带球形碰撞体的刚体、没有 AI，循环只等待物理帧，不持续创建或销毁资源；见[最小复现日志](../tests/results/ai-v5-jolt-minimal-delay1.log)。另一个仅用于诊断的[本地 helper](../tests/results/ai-v5-jolt-paced.gd)在每次 idle 加 `OS.delay_usec(1000)` 后，AI 的 [72 FPS](../tests/results/ai-v5-jolt-paced-72.log)、[90 FPS](../tests/results/ai-v5-jolt-paced-90.log)、[120 FPS](../tests/results/ai-v5-jolt-paced-120.log)运行均未出现 warning。这些证据支持 warning 与无墙钟节奏的 `--fixed-fps` 执行及引擎 worker 回收时序有关，尚不代表已修复；生产代码没有加入该延时，正式 runner 的失败状态仍保留。
 
-- 球和球台的标准几何/质量参数正确；
-- 胶皮法向 COR 在独立 test 分割上有可量化拟合（RMSE 0.024–0.035），显著优于旧模型；
-- 台面低速 COR 在 TT3D eval 上 RMSE 0.055，和实验数据自身的离散度同量级；
-- 低速零旋阻力通过 AIMY 留出验证，中位轨迹误差约 8 mm；
-- 20 m/s、1.8 m 飞行速度损失达到 28.6%，基本对齐 29% 参考；
-- 统一 Rust 物理后端的所有 1273 项回归检查通过。
-
-仍不应声称：
-
-- “已经完成真实乒乓球数字孪生”；
-- “10–30 m/s 台面 e 已验证”；
-- “Magnus 绝对幅值已验证”；
-- “高速空气阻力已经独立验证”。
-
-下一步最有价值的工作是 **解决 TT3D 与 JSTAGE 的高速 `CD` 冲突、补高速台面原始数据**；速度衰减本身已经用 `measured-v4` 对齐到参考。
+性能对照 JSON 比较的是同一当前内核上的两个 profile；Criterion 相对本地历史基线的 change 提示不是同条件 v4→v5 的配对结论。两者都不能据此推算设备 FPS。桌面无头回归也不能验证头显追踪延迟、击球手感、声音触觉或持续 90 FPS；本报告不声称这些项目已经验收。

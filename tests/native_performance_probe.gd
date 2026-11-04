@@ -22,7 +22,7 @@ func _measure(operation: Callable, count: int) -> Dictionary:
 	var total := 0.0
 	for sample in samples:
 		total += sample
-	return {"samples": count, "mean_us": total / count,
+	return {"warmup_samples": 10, "samples": count, "mean_us": total / count,
 		"p50_us": samples[int(count * 0.5)], "p95_us": samples[mini(int(count * 0.95), count - 1)],
 		"p99_us": samples[mini(int(count * 0.99), count - 1)]}
 
@@ -49,6 +49,10 @@ func _run() -> void:
 	_net._build_particle_grid()
 	_net._paddles = [null]
 	var result := {"backend": "rust", "engine": Engine.get_version_info()["string"],
+		"profile_id": str(NativePhysics.profile().get("profile_id", "")),
+		"profile_path": OS.get_environment("PINGPONG_PHYSICS_PROFILE") if not OS.get_environment("PINGPONG_PHYSICS_PROFILE").is_empty() else NativePhysics.DEFAULT_PROFILE,
+		"display_server": DisplayServer.get_name(), "processor": OS.get_processor_name(),
+		"processor_count": OS.get_processor_count(),
 		"physics_hz": Engine.physics_ticks_per_second,
 		"solve_stroke": _measure(_stroke, 200), "return_window": _measure(_window, 500),
 		"awake_net_step": _measure(_net_step, 500), "net_debug_mirror": _net._debug_arrays}

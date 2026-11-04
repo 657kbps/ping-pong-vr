@@ -41,14 +41,30 @@ python tests/analyze_pico_collisions_test.py
 
 它验证重复阶段归属、预热窗口和零 FPS 停顿不会被错误丢弃。输出位于 `tests/results/performance-summary-regression/`。
 
-物理数据留出验证（AIMY 段需要本地 `h5py`/`numpy`）：
+实测物理重建和内部留出验证需要本地原始数据、`h5py`/`numpy`；`.tools/pylibs` 是可选的本地依赖目录。先构建实际 Rust CLI，再执行：
 
 ```sh
-PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py
-PYTHONPATH=.tools/pylibs python3 tools/fit_flight_drag.py --profile physics_profiles/measured-v1.json
+CARGO_HOME="$PWD/.cargo-cache" cargo build --locked --manifest-path rust/Cargo.toml \
+  -p pingpong-calibrate --release
+PYTHONPATH=.tools/pylibs python3 tools/fit_flight_drag.py \
+  --profile physics_profiles/measured-v1.json \
+  --contact-profile physics_profiles/measured-v4.json \
+  --output tests/results/measured-v5-fit.json \
+  --apply-output-profile tests/results/measured-v5-candidate.json \
+  --profile-id measured-v5
+PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py \
+  --profile physics_profiles/measured-v5.json \
+  --output tests/results/measured-v5-validation.json \
+  --native-cli rust/target/release/physics-calibrate --require-data
+NATIVE_PHYSICS_CLI="$PWD/rust/target/release/physics-calibrate" \
+  PYTHONPATH=.tools/pylibs python3 -m unittest discover -s tests -p measured_calibration_test.py
 ```
 
-`fit_flight_drag.py` 对 AIMY 等轮速轨迹和 TT3D 完整自由飞行段做分段阻力拟合，输出每个速度分箱的尺度中位数；默认输出 `tests/results/flight-drag-fit.json`。
+[fit_flight_drag.py](../tools/fit_flight_drag.py) 仅用 AIMY train 选择低速 CD 缩放，高速保留 Sony 先验；胶皮/自旋取明确指定的接触源，台面公式由生成器修正。AIMY 按全部五项发射参数分组、TT3D 按整录制分组，用版本化 SHA-256 规则固定划分。前 15 个样本只拟合初态，未来样本才计算欧氏三维 RMSE，不因候选残差大而删样本。TT3D 未知自旋，仿真仅为诊断。
+
+[measured_calibration_test.py](measured_calibration_test.py) 检查训练不读取 test 位置、前缀与评分分离、分割稳定性、接触源保留、跟踪缺口、接触缓冲、PMC 塑料球单位和非负 CD 尾部。该回归使用合成小样本，不要求完整本地数据；接触缓冲用例需要 h5py。上方 `NATIVE_PHYSICS_CLI` 环境变量启用完整轨迹的 Python/Rust 内核一致性检查（绝对容差 `1e-10`）；省略时该项会跳过。`--require-data` 则要求正式验证确实读取 AIMY/TT3D，数据或依赖缺失直接失败。
+
+这些公开数据此前已用于开发，所以 test 是可复现的内部留出，不是新采集的外部验收。当前默认 [measured-v5.json](../physics_profiles/measured-v5.json) 的中位数和尾部对比及旧声明更正见[验证报告](../docs/physics-validation-report-2026-11-04.md)。生成的 JSON、cohort manifest 和日志均属于忽略的本地产物，不提交。
 
 ## 可选开发探针
 

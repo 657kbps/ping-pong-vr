@@ -29,8 +29,8 @@ const BALL_INERTIA := (2.0 / 3.0) * BALL_MASS * BALL_RADIUS * BALL_RADIUS
 #   F_drag   = 0.5 * rho * Cd * A * v^2
 #   F_magnus = 0.5 * rho * Cl * A * v^2  (direction of spin x velocity)
 # With rho=1.225 kg/m^3, Cd=0.45, A=pi*0.02^2 and m=0.0027 kg this gives
-# the acceleration coefficients below.  They are applied with
-# apply_central_force(), so Jolt still integrates the flight.
+# the reference acceleration coefficients below. Rust integrates ball flight;
+# Jolt hosts only paddle rigid bodies and controller tracking.
 
 # Use the same flight and thin-shell contact parameters for live physics and
 # prediction. Rubber elasticity depends on relative normal impact speed.
@@ -41,7 +41,7 @@ const GRAVITY := Vector3(0.0, -9.80665, 0.0)
 const AIR_DRAG := 0.140
 const MAGNUS_COEFF := 0.0022
 # Sony AI measured CD/CM tables are stored as dimensionless coefficients in
-# physics_profiles/measured-v4.json. These factors convert them to the
+# physics_profiles/measured-v5.json. These factors convert them to the
 # acceleration coefficients used below, using rho=1.225 kg/m^3, r=0.02 m,
 # m=0.0027 kg (0.28507044 1/m for CD and 0.01520376 for CM).
 const AIR_DRAG_PER_CD := 0.28507044
@@ -50,13 +50,13 @@ const AIR_MAGNUS_PER_CM := 0.01520376
 # that is exp(-lambda * 0.12 s) = 0.965, so lambda ~= 0.30 1/s.
 const SPIN_DECAY := 0.30
 
-# Legacy one-dimensional reference curves. measured-v4 uses the full Sony AI
+# Legacy one-dimensional reference curves. measured-v5 uses the full Sony AI
 # CD(Re, spin-ratio) table; these zero-spin values are its equivalent k.
 const DRAG_SPEED_POINTS := [0.0, 2.5, 7.5, 12.5, 17.5, 30.0, 42.0]
-const DRAG_SPEED_VALUES := [0.10976, 0.10976, 0.09779, 0.2077, 0.2077, 0.2077, 0.2077]
-# Legacy Magnus reference; measured-v4 uses CM(v, omega) directly.
+const DRAG_SPEED_VALUES := [0.125431, 0.125431, 0.11174761, 0.13398311, 0.13398311, 0.13398311, 0.13398311]
+# Legacy Magnus reference; measured-v5 uses CM(v, omega) directly.
 const MAGNUS_SPEED_POINTS := [0.0, 6.0, 15.0, 28.0, 42.0]
-const MAGNUS_SPEED_VALUES := [1.04, 1.00, 0.98, 0.95, 0.93]
+const MAGNUS_SPEED_VALUES := [1.0, 1.0, 1.0, 1.0, 1.0]
 const MAGNUS_SPIN_RATIO_KNEE := 0.35
 const MAGNUS_SATURATION_FLOOR := 0.82
 

@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
-"""Offline validation of the measured-v2 physics profile.
+"""Validate measured profiles on fixed cohorts without refitting.
 
-The report keeps fitting and holdout data separate:
-  * table: TT3D raw vs eval split, plus PMC high-speed regression prior;
-  * rubber: tt_rackets train-derived profile vs held-out test split;
-  * aero: AIMY zero-spin trajectories (if h5py/numpy are available) and a
-    spin-proxy curvature check.
-
-This is a validation/reporting tool, not a runtime dependency. Run from the
-project root:
-    PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py
+Table: TT3D raw/eval COR plus the unit-correct plastic-ball Figure 1 prior.
+Rubber: official tt_rackets test split. Flights: deterministic whole-recording
+splits shared with fit_flight_drag, with no residual-based sample exclusions.
+The existing public recordings have been inspected during development; these
+splits are reproducible internal holdouts, not fresh external acquisitions.
+Run: PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import statistics
 from pathlib import Path
+
+try:
+    from .measured_flight import drag_cd, evaluate, load_aimy, load_tt3d, projected_drag, sample_curve
+    from .fit_flight_drag import PMC_URL, pmc_plastic_restitution
+except ImportError:
+    from measured_flight import drag_cd, evaluate, load_aimy, load_tt3d, projected_drag, sample_curve
+    from fit_flight_drag import PMC_URL, pmc_plastic_restitution
 
 ROOT = Path(__file__).resolve().parents[1]
 MEASUREMENTS = ROOT / "reference_data" / "table_tennis" / "measurements"
@@ -35,30 +40,6 @@ PRESET_FOR_RACKET = {
     4: "soft",
     9: "balanced",
 }
-
-
-def sample_curve(points, values, x):
-    if x <= points[0]:
-        return values[0]
-    for index in range(1, len(points)):
-        if x <= points[index]:
-            t = (x - points[index - 1]) / (points[index] - points[index - 1])
-            return values[index - 1] + (values[index] - values[index - 1]) * t
-    return values[-1]
-
-
-def drag_cd(profile, speed, spin_ratio=0.0):
-    rows = profile["aero_tables"]["drag_rows"]
-    values = [sample_curve(row["spin_points"], row["cd_values"], spin_ratio) for row in rows]
-    if speed <= rows[0]["speed"]:
-        return values[0]
-    for index in range(1, len(rows)):
-        if speed <= rows[index]["speed"]:
-            t = (speed - rows[index - 1]["speed"]) / (rows[index]["speed"] - rows[index - 1]["speed"])
-            return values[index - 1] + (values[index] - values[index - 1]) * t
-    tail = min(speed, 30.0)
-    t = (tail - rows[-2]["speed"]) / (rows[-1]["speed"] - rows[-2]["speed"])
-    return values[-2] + (values[-1] - values[-2]) * t
 
 
 def table_report(profile):
@@ -78,10 +59,16 @@ def table_report(profile):
             "mae": sum(abs(e) for e in errors) / len(errors),
             "bias": sum(errors) / len(errors),
         }
-    # PMC 2017 derived points are a high-speed prior, not an independent raw set.
-    result["pmc_prior"] = {
-        str(speed): sample_curve(profile["table_speed_points"], profile["table_restitution_values"], speed)
-        for speed in (10, 15, 20, 25, 30)
+    # Published regression, not a raw independent validation set. Figure 1
+    # labels and km/h axis take precedence over the swapped labels in the prose.
+    result["pmc_plastic_prior"] = {
+        "source": PMC_URL, "input_unit": "km/h", "slope_per_m_s": -0.02088,
+        "points": {
+            str(speed): {"reference_e": pmc_plastic_restitution(speed),
+                         "profile_e": sample_curve(profile["table_speed_points"], profile["table_restitution_values"], speed)}
+            for speed in (5.0, 7.5, 10.0)
+        },
+        "above_10_m_s": "No independently validated normal-impact data; endpoint policy only",
     }
     return result
 
@@ -125,12 +112,15 @@ def rubber_contact(velocity_in, spin_in, restitution, friction, lateral, damping
 
 
 def rubber_report(profile):
+    paths = {racket_id: RUBBER_ROOT / "test" / f"racket_{racket_id:02d}.csv"
+             for racket_id in PRESET_FOR_RACKET}
+    missing = [str(path) for path in paths.values() if not path.is_file()]
+    if missing:
+        raise FileNotFoundError("Official rubber test data missing: " + ", ".join(missing))
     result = {}
     all_scores = []
     for racket_id, preset_name in PRESET_FOR_RACKET.items():
-        path = RUBBER_ROOT / "test" / f"racket_{racket_id:02d}.csv"
-        if not path.exists():
-            continue
+        path = paths[racket_id]
         preset = profile["rubber_presets"][preset_name]
         errors = []
         cor_errors = []
@@ -215,99 +205,67 @@ def flight_decay_report(profile):
     return result
 
 
-def aimy_report(profile):
-    if not AIMY_H5.exists():
-        return {"available": False, "reason": "AIMY HDF5 not present"}
+def aimy_report(profile, native_cli=None, profile_path=None):
     try:
-        import h5py
-        import numpy as np
-    except ImportError:
-        return {"available": False, "reason": "h5py/numpy not installed"}
-    handle = h5py.File(AIMY_H5, "r")
-    group = handle["originals"]
-    errors = []
-    groups = {"zero": [], "low": [], "high": []}
-    drag_per_cd = 0.5 * 1.225 * math.pi * BALL_RADIUS * BALL_RADIUS / 0.0027
-    for key in group:
-        dataset = group[key]
-        launch = list(dataset["launch_param"][:])
-        wheel_speeds = launch[2:]
-        spread = (max(wheel_speeds) - min(wheel_speeds)) / max(1.0, statistics.mean(wheel_speeds))
-        timestamps = list(dataset["time_stamps"][:])
-        positions = [list(p) for p in dataset["positions"][:]]
-        ends = [i for i, (t, p) in enumerate(zip(timestamps, positions)) if t > 0.05 and p[2] < 0.775]
-        end = ends[0] if ends else len(timestamps)
-        end = max(5, end - 3)  # leave the contact transient out of the fit
-        start = 5
-        if end - start < 35:
-            continue
-        ts = [t - timestamps[start] for t in timestamps[start:end]]
-        points = positions[start:end]
-        evaluation_count = min(40, len(ts))
-        fit_count = min(15, evaluation_count)
-        fitted = [np.polyfit(ts[:fit_count], [point[axis] for point in points[:fit_count]], 2)
-                  for axis in range(3)]
-        position = [float(fitted[axis][2]) for axis in range(3)]
-        velocity = [float(fitted[axis][1]) for axis in range(3)]
-        acceleration = [2.0 * float(fitted[axis][0]) for axis in range(3)]
-        if spread < 0.02:
-            # Simulate a stable zero-spin free-flight window (first ~0.2 s).
-            predicted = []
-            p = position[:]
-            v = velocity[:]
-            for index in range(evaluation_count):
-                if index:
-                    dt = ts[index] - ts[index - 1]
-                    steps = max(1, math.ceil(dt / 0.001))
-                    h = dt / steps
-                    for _ in range(steps):
-                        speed = math.sqrt(sum(x * x for x in v))
-                        k = drag_per_cd * drag_cd(profile, speed)
-                        v = [v[0] - v[0] * k * speed * h,
-                             v[1] - v[1] * k * speed * h,
-                             v[2] - v[2] * k * speed * h - 9.80665 * h]
-                        p = [p[i] + v[i] * h for i in range(3)]
-                predicted.append(p[:])
-            error = math.sqrt(sum((predicted[i][j] - points[i][j]) ** 2
-                                  for i in range(evaluation_count) for j in range(3))
-                              / (3 * evaluation_count))
-            if error < 0.2:
-                errors.append(error)
-        # Coarse spin proxy: horizontal acceleration from the same local fit.
-        horizontal = math.sqrt(acceleration[0] ** 2 + acceleration[1] ** 2)
-        bucket = "zero" if spread < 0.02 else ("low" if spread < 0.3 else "high")
-        groups[bucket].append(horizontal)
-    handle.close()
-    return {
-        "available": True,
-        "zero_spin_n": len(errors),
-        "zero_spin_position_rmse_median_m": statistics.median(errors) if errors else None,
-        "zero_spin_position_rmse_p90_m": float(__import__("numpy").percentile(errors, 90)) if errors else None,
-        "spin_proxy_horizontal_accel_median_m_s2": {
-            name: (statistics.median(values) if values else None)
-            for name, values in groups.items()
-        },
-    }
+        flights, manifest = load_aimy()
+    except (ImportError, FileNotFoundError) as error:
+        return {"available": False, "reason": str(error)}
+    return {"available": True, "manifest": manifest,
+            "metric": "3D Euclidean position RMSE after the initial-state prefix; no error-based exclusions",
+            "evaluation": evaluate(profile, flights, native_cli, profile_path)}
+
+
+def tt3d_report(profile, native_cli=None, profile_path=None):
+    try:
+        flights, manifest = load_tt3d()
+    except (ImportError, FileNotFoundError) as error:
+        return {"available": False, "reason": str(error)}
+    return {"available": True, "manifest": manifest,
+            "limitations": "Unknown spin: zero-spin trajectory errors and projected CD are diagnostics, not a calibrated spin model",
+            "zero_spin_hypothesis": evaluate(profile, flights, native_cli, profile_path),
+            "projected_drag_diagnostic": projected_drag(flights)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", default=str(ROOT / "physics_profiles" / "measured-v4.json"))
+    parser.add_argument("--profile", default=str(ROOT / "physics_profiles" / "measured-v5.json"))
     parser.add_argument("--output", default=str(ROOT / "tests" / "results" / "measured-physics-validation.json"))
+    parser.add_argument("--require-data", action="store_true", help="Fail if flight datasets/dependencies are missing")
+    parser.add_argument("--native-cli", help="physics-calibrate binary with rollout support; uses the exact runtime integrator")
     args = parser.parse_args()
+    if Path(args.profile).resolve() == Path(args.output).resolve():
+        parser.error("Profile and report must use distinct paths")
     profile = json.loads(Path(args.profile).read_text())
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "profile_id": profile["profile_id"],
+        "limitations": "Public datasets were inspected during development; deterministic internal splits do not replace a fresh external validation. Flight decay is a scenario comparison, not a fitted target.",
         "table": table_report(profile),
         "rubber": rubber_report(profile),
-        "flight_decay": flight_decay_report(profile),
-        "aimy": aimy_report(profile),
+        "flight_decay_scenarios": flight_decay_report(profile),
+        "aimy": aimy_report(profile, args.native_cli, args.profile),
+        "tt3d": tt3d_report(profile, args.native_cli, args.profile),
     }
+    if args.require_data and not all(report[key]["available"] for key in ("aimy", "tt3d")):
+        parser.error("Required flight data are unavailable; inspect dataset paths and numpy/h5py dependencies")
+    if all(report[key]["available"] for key in ("aimy", "tt3d")):
+        manifest = {key: report[key]["manifest"] for key in ("aimy", "tt3d")}
+        digest = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+        expected = profile.get("calibration", {}).get("cohort_manifest_sha256")
+        report["cohort_manifest_sha256"] = digest
+        report["matches_fitted_cohort"] = digest == expected if expected else None
+        if expected and digest != expected:
+            parser.error("Prepared cohort differs from the fitted manifest; review input hashes/preparation before comparing metrics")
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report, indent=2))
+    summary = {"profile_id": profile["profile_id"],
+               "matches_fitted_cohort": report.get("matches_fitted_cohort"),
+               "flight_integrator": "Rust runtime" if args.native_cli else "Python approximation"}
+    for key, evaluation_key in (("aimy", "evaluation"), ("tt3d", "zero_spin_hypothesis")):
+        evaluation = report[key].get(evaluation_key, {})
+        summary[key] = {part: evaluation.get(part) for part in ("train", "test")}
+    print(json.dumps(summary, indent=2))
     print("Wrote", output)
 
 

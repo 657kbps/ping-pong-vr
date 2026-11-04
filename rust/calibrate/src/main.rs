@@ -1,9 +1,11 @@
+mod rollout;
+
 use pingpong_calibrate::{evaluate, fit, read_measurements, strict_profile, synthetic, FitOptions};
 use pingpong_core::PhysicsProfile;
 use serde_json::json;
 use std::{collections::BTreeMap, env, fs, process};
 
-const HELP:&str="physics-calibrate — reproducible offline physics profile fitting\n\nCommands:\n  validate --profile PROFILE.json\n  evaluate --input HOLDOUT.json|TELEMETRY.jsonl --profile PROFILE.json\n      [--output REPORT.json] [--huber 2] [--position-sigma 0.002]\n      [--velocity-sigma 0.03] [--spin-sigma 2]\n  synthesize --output SYNTHETIC.json [--profile PROFILE.json]\n  fit --input MEASUREMENTS.json|TELEMETRY.jsonl --output PROFILE.json\n      [--initial PROFILE.json] [--diagnostics REPORT.json] [--profile-id ID]\n      [--fit drag,magnus,spin,table,rubber] [--iterations 100] [--huber 2]\n      [--position-sigma 0.002] [--velocity-sigma 0.03] [--spin-sigma 2]\n\nAll units SI: seconds, metres, m/s, rad/s; Y up. No random seed or network.\nSynthetic data is explicitly marked and is not evidence of physical accuracy.\nSee docs/physics-calibration.md for schemas, capture steps and limitations.\n";
+const HELP:&str="physics-calibrate — reproducible offline physics profile fitting\n\nCommands:\n  validate --profile PROFILE.json\n  evaluate --input HOLDOUT.json|TELEMETRY.jsonl --profile PROFILE.json\n      [--output REPORT.json] [--huber 2] [--position-sigma 0.002]\n      [--velocity-sigma 0.03] [--spin-sigma 2]\n  rollout --input REQUEST.json --profile PROFILE.json --output RESPONSE.json\n      Exact runtime flight, no contacts; schema 1 flights: id, initial, times.\n      Initial has position/velocity/spin SI vectors; times strictly increase in 0..5s.\n      Time 0 returns initial state; response flights contain id and ordered states.\n      Limits: 10000 flights, 2000 times/flight, 1000000 total states.\n  synthesize --output SYNTHETIC.json [--profile PROFILE.json]\n  fit --input MEASUREMENTS.json|TELEMETRY.jsonl --output PROFILE.json\n      [--initial PROFILE.json] [--diagnostics REPORT.json] [--profile-id ID]\n      [--fit drag,magnus,spin,table,rubber] [--iterations 100] [--huber 2]\n      [--position-sigma 0.002] [--velocity-sigma 0.03] [--spin-sigma 2]\n\nAll units SI: seconds, metres, m/s, rad/s; Y up. No random seed or network.\nSynthetic data is explicitly marked and is not evidence of physical accuracy.\nSee docs/physics-calibration.md for schemas, capture steps and limitations.\n";
 fn read(path: &str) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {}", path, e))
 }
@@ -25,8 +27,17 @@ fn number(options: &BTreeMap<String, String>, key: &str, default: f64) -> Result
 }
 fn distinct_paths(paths: &[&str]) -> Result<(), String> {
     let mut seen = std::collections::BTreeSet::new();
+    #[cfg(unix)]
+    let mut seen_files = std::collections::BTreeSet::new();
     for path in paths {
         let path = std::path::Path::new(path);
+        #[cfg(unix)]
+        if let Ok(metadata) = fs::metadata(path) {
+            use std::os::unix::fs::MetadataExt;
+            if !seen_files.insert((metadata.dev(), metadata.ino())) {
+                return Err("input, profile and output paths must not be hard-link aliases".into());
+            }
+        }
         let canonical = if path.exists() {
             fs::canonicalize(path)
         } else {
@@ -55,6 +66,7 @@ fn run() -> Result<(), String> {
     let command = &args[0];
     let allowed: &[&str] = match command.as_str() {
         "validate" => &["profile"],
+        "rollout" => &["input", "profile", "output"],
         "synthesize" => &["output", "profile"],
         "evaluate" => &[
             "input",
@@ -107,6 +119,15 @@ fn run() -> Result<(), String> {
                 "valid schema_version={} profile_id={}",
                 p.schema_version, p.profile_id
             );
+        }
+        "rollout" => {
+            let input = required(&options, "input")?;
+            let profile = required(&options, "profile")?;
+            let output = required(&options, "output")?;
+            distinct_paths(&[input, profile, output])?;
+            let p = strict_profile(&read(profile)?)?;
+            let response = rollout::run(&read(input)?, &p)?;
+            write(output, &response)?;
         }
         "synthesize" => {
             if let Some(profile) = options.get("profile") {

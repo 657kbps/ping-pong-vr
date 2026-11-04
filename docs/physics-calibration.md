@@ -1,6 +1,6 @@
 # Physics calibration and device telemetry
 
-The `physics-calibrate` binary (Rust package `pingpong-calibrate`) fits the same `pingpong_core` air, table and rubber contact functions used by native prediction. It runs offline without Godot, a headset, Python, network services or a stochastic optimizer. The runtime default is `physics_profiles/measured-v4.json`, built from the public measurements documented in [physics-measurements.md](physics-measurements.md). The older `physics_profiles/default-v1.json` is a versioned copy of the pre-measurement gameplay constants, retained for comparison and calibration. The checked-in example is **SYNTHETIC** model output. Successful recovery from it checks the fitting implementation; it does not establish agreement with a real ball or rubber.
+The `physics-calibrate` binary (Rust package `pingpong-calibrate`) fits the same `pingpong_core` air, table and rubber contact functions used by native prediction. It runs offline without Godot, a headset, Python, network services or a stochastic optimizer. The runtime default is [measured-v5.json](../physics_profiles/measured-v5.json), built from the public measurements documented in [physics-measurements.md](physics-measurements.md). [default-v1.json](../physics_profiles/default-v1.json) is a versioned copy of the pre-measurement gameplay constants, retained for comparison and calibration. The checked-in example is **SYNTHETIC** model output. Successful recovery from it checks the fitting implementation; it does not establish agreement with a real ball or rubber.
 
 ## Build and commands
 
@@ -39,6 +39,92 @@ For an environment that restricts Cargo's home directory, prefix commands with `
 
 The checked-in measurement example is generated deterministically from `physics_profiles/examples/synthetic-truth-v1.json`, which intentionally differs from the baseline; it contains 48 varied flights and 36 contacts. Recreate it with `synthesize --profile physics_profiles/examples/synthetic-truth-v1.json --output /tmp/SYNTHETIC-measurements.json`. It includes extreme regimes to exercise coefficient recovery and is not a recipe for real-world acquisition.
 
+## Rebuilding the public-data v5 profile
+
+The measured flight pipeline is separate from the generic Rust parameter-recovery example above. It requires the local public datasets, NumPy and h5py. From the repository root:
+
+```sh
+CARGO_HOME="$PWD/.cargo-cache" cargo build --locked --manifest-path rust/Cargo.toml \
+  -p pingpong-calibrate --release
+
+# Fit only low-speed aerodynamic rows on AIMY training groups.
+# Contact/spin parameters come from v4; its erroneous air/table curves do not.
+PYTHONPATH=.tools/pylibs python3 tools/fit_flight_drag.py \
+  --profile physics_profiles/measured-v1.json \
+  --contact-profile physics_profiles/measured-v4.json \
+  --output tests/results/measured-v5-fit.json \
+  --apply-output-profile tests/results/measured-v5-candidate.json \
+  --profile-id measured-v5
+
+# Evaluate the committed profile with the actual Rust flight kernel.
+PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py \
+  --profile physics_profiles/measured-v5.json \
+  --output tests/results/measured-v5-validation.json \
+  --native-cli rust/target/release/physics-calibrate --require-data
+
+NATIVE_PHYSICS_CLI="$PWD/rust/target/release/physics-calibrate" \
+  PYTHONPATH=.tools/pylibs python3 -m unittest discover -s tests -p measured_calibration_test.py
+```
+
+The candidate and reports are local ignored outputs, not source assets to commit. Use a distinct output path; the fitter refuses to overwrite its input profile or report with the candidate. The base must be the unscaled Sony aerodynamic prior, rather than repeatedly scaling an already fitted v5 profile. The explicit contact source preserves the measured rubber/spin work while replacing the invalid v4 table curve and high-speed drag scaling.
+
+[measured_flight.py](../tools/measured_flight.py) fixes the cohort before fitting. AIMY groups use all five launch parameters, TT3D groups use whole recordings, and a versioned SHA-256 modulo-5 rule assigns test groups. Input hashes, accepted IDs and rejected quality counts are recorded in the fit manifest; validation checks its digest against the fitted profile and fails if preparation or inputs changed. Fifteen prefix samples fit the initial state; only later samples contribute to the 3D Euclidean position RMSE. No trajectory is removed because a candidate predicts it poorly. Low CD is selected using AIMY train only; high-speed CD remains at the Sony prior, and unknown-spin TT3D rollouts are diagnostic.
+
+These public recordings were inspected in prior development: this is a reproducible internal holdout, not a new external experiment. The current test median improves while p90 worsens, so adoption requires reviewing both central and tail errors. The old v4 claims of an implemented 80/20 split, a fitted high-speed factor of 1.55 and a validated 10–30 m/s PMC table curve are withdrawn in the [current validation report](physics-validation-report-2026-11-04.md).
+
+## Exact runtime rollout interface
+
+The `rollout --input REQUEST --profile PROFILE --output RESPONSE` CLI executes contact-free `integrate_flight` without parameter fitting. It uses the runtime semi-implicit integrator with steps no longer than 1 ms. The generic `evaluate` command retains the calibration library's RK4 integrator (steps no longer than 1/720 s); its trajectory residuals can therefore include integration-method differences. Use `rollout` for direct game-kernel comparisons.
+
+A complete minimal request is shown below. This zero-time example echoes a known initial state without introducing rounded simulated values:
+
+```json
+{
+  "schema_version": 1,
+  "flights": [{
+    "id": "example-001",
+    "initial": {
+      "position": [0.0, 1.0, 0.0],
+      "velocity": [2.0, 1.0, 0.0],
+      "spin": [0.0, 0.0, 0.0]
+    },
+    "times": [0.0]
+  }]
+}
+```
+
+With the v5 profile, the complete response is:
+
+```json
+{
+  "schema_version": 1,
+  "profile_id": "measured-v5",
+  "flights": [{
+    "id": "example-001",
+    "states": [{
+      "position": [0.0, 1.0, 0.0],
+      "velocity": [2.0, 1.0, 0.0],
+      "spin": [0.0, 0.0, 0.0]
+    }]
+  }]
+}
+```
+
+Extend `times`, for example to `[0.0, 0.005, 0.010]`, to request future states; response states correspond to those times in order. Save the request as a local file and run:
+
+```sh
+rust/target/release/physics-calibrate rollout \
+  --input tests/results/rollout-request.json \
+  --profile physics_profiles/measured-v5.json \
+  --output tests/results/rollout-response.json
+```
+
+Times must strictly increase within 0–5 s. IDs must be unique and nonempty; the limits are 10,000 flights, 2,000 times per flight and 1,000,000 total states. All vectors use SI units and Y up. The public-data adapter maps Z-up vectors to `[x,z,-y]` and reverses that mapping for scoring. This keeps preprocessing and scoring in Python while the reported trajectory comes from the game kernel.
+
+The JSON parser uses `serde_json`'s `float_roundtrip` feature so serialized timestamps return to the same binary float values. A tiny parse drift around a nominal 1 ms interval can change `ceil(dt / 0.001)` and therefore the substep count. The optional native parity regression checks complete zero-spin trajectories at several speeds to an absolute tolerance of `1e-10`; set `NATIVE_PHYSICS_CLI` as above to execute it rather than skip it. This verifies software agreement, not physical accuracy.
+
+Profile omissions are normalized by Rust for both runtime and offline loads; exported calibration metadata records the source of the effective configuration.
+
 ## Aerodynamic coefficient convention
 
 The runtime drag law is `a_drag = -k(|v|) * |v| * v`; `drag_speed_values` therefore store the effective coefficient `k` in inverse metres, including density, ball area and mass. They are not dimensionless drag coefficients. With measured air density `rho`, dynamic viscosity `mu`, ball mass `m`, radius `r` and diameter `d = 2r`, convert the fitted curve to the conventional aerodynamic form using `Cd = 2*m*k/(rho*pi*r*r)` and `Re = rho*d*|v|/mu`. Fixed ball size and fixed ambient conditions make the speed knots equivalent to Reynolds-number knots. Record ambient conditions with physical measurements before comparing a fitted curve with published `Cd(Re)` data; the tool does not infer air density or viscosity from a flight alone. Magnus parameters retain the existing runtime spin-ratio law and are fitted with the same core acceleration function.
@@ -53,7 +139,7 @@ Optional `aero_tables` contains Sony AI measured `drag_rows` and `magnus_rows`. 
 
 `rubber_presets` is an optional object keyed by preset identifier (`soft`, `balanced`, `hard` in the baseline). When absent, core defaults apply. When supplied, every preset must explicitly contain `name` (uppercase), `restitution_at_rest`, `restitution_at_speed`, `friction`, `lateral_restitution`, and `throw_coefficient`. The CLI rejects unknown top-level fields except `calibration`, and rejects unknown/missing fields inside supplied presets. The runtime core supports partial profiles for compatibility; the CLI deliberately requires the full air/table profile to prevent accidental defaulting of a misspelled or omitted fitted coefficient.
 
-Fitted output always expands every field, includes all rubber presets and embeds a `calibration` object with tool name/version, method, measurement provenance, optimizer options and diagnostics. The JSON Schema in `physics_profiles/profile-schema-v1.json` describes structural constraints; `validate` additionally checks coupled constraints, equal curve lengths and ascending knots. The runtime ignores `calibration` metadata. Do not change schema version for new parameter estimates; change `profile_id` and keep the original capture plus report. A field-layout change requires a new schema and migration.
+Fitted output always expands every field, includes all rubber presets and embeds a `calibration` object with tool name/version, method, measurement provenance, optimizer options and diagnostics. The JSON Schema in `physics_profiles/profile-schema-v1.json` describes structural constraints; `validate` additionally checks coupled constraints, equal curve lengths and ascending knots. The physics core does not use `calibration` metadata in calculations; `NativePhysics` preserves it when exporting the effective profile for telemetry. Do not change schema version for new parameter estimates; change `profile_id` and keep the original capture plus report. A field-layout change requires a new schema and migration.
 
 The integration owner loads the chosen JSON through `NativePhysics` and ensures native prediction and the live ball use the same profile. `PhysicsTelemetry` only records observations and does not load or activate profiles. Copy a fitted profile to a new project resource or a user profile location supported by the runtime, select it explicitly, then check that runtime diagnostics identify that profile. Fitting a file does not automatically activate it.
 

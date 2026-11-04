@@ -321,6 +321,47 @@ mod tests {
         assert_eq!(PhysicsProfile::from_json("{}").unwrap(), p);
     }
     #[test]
+    fn partial_rubber_profiles_keep_legacy_options_explicit() {
+        let missing = PhysicsProfile::from_json(r#"{"profile_id":"legacy"}"#).unwrap();
+        assert_eq!(
+            missing.rubber_presets,
+            PhysicsProfile::default().rubber_presets
+        );
+        let partial = PhysicsProfile::from_json(
+            r#"{"rubber_presets":{"hard":{"name":"HARD","friction":0.9}}}"#,
+        )
+        .unwrap();
+        let hard = &partial.rubber_presets["hard"];
+        assert_eq!(hard.friction, 0.9);
+        assert_eq!(
+            hard.restitution_at_rest,
+            RubberProfile::default().restitution_at_rest
+        );
+        assert_eq!(
+            hard.restitution_at_speed,
+            RubberProfile::default().restitution_at_speed
+        );
+        assert_eq!(hard.restitution_slope_per_m_s, None);
+        assert_eq!(hard.spin_damping, None);
+        let explicit = PhysicsProfile::from_json(
+            r#"{"rubber_presets":{"balanced":{"restitution_slope_per_m_s":-0.02},"hard":{"spin_damping":0.8}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            explicit.rubber_presets["balanced"].restitution_slope_per_m_s,
+            Some(-0.02)
+        );
+        assert_eq!(explicit.rubber_presets["balanced"].spin_damping, None);
+        assert_eq!(
+            explicit.rubber_presets["hard"].restitution_slope_per_m_s,
+            None
+        );
+        assert_eq!(explicit.rubber_presets["hard"].spin_damping, Some(0.8));
+        let canonical = serde_json::to_string(&explicit).unwrap();
+        assert_eq!(PhysicsProfile::from_json(&canonical).unwrap(), explicit);
+    }
+
+    #[test]
     fn rejects_invalid_profile() {
         assert!(PhysicsProfile::from_json(r#"{"drag_speed_points":[1,1]}"#).is_err());
         assert!(PhysicsProfile::from_json(r#"{"schema_version":2}"#).is_err());

@@ -120,7 +120,7 @@ ping-pong-vr/
 - [重烘焙与模型更新](docs/rebaking.md)：Cycles、金属反射与场景生成流程。
 - [性能与维护](docs/performance.md)：静态合批、背面剔除与验证边界。
 - [实测物理数据](docs/physics-measurements.md)：真实乒乓球数据来源、气动/台面/胶皮参数换算与验证边界。
-- [物理验证报告](docs/physics-validation-report-2026-11-04.md)：当前 `measured-v3` 的完整实测对照、留出集指标和剩余缺口。
+- [物理验证报告](docs/physics-validation-report-2026-11-04.md)：当前 `measured-v5` 的数据对照、内部留出指标、v4 声明更正与剩余缺口。
 - [原生物理与校准](docs/native-physics.md)：Rust 后端、profile 选择与回归命令。
 - [球网提示文本](docs/net-notice-texts.md)：界面文字、时机与颜色。
 

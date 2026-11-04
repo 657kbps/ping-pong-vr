@@ -25,7 +25,8 @@ fn magnus_row_cm(row: &crate::profile::MagnusRow, omega: f64) -> f64 {
 
 /// Sony AI CD(Re, Sp): piecewise-linear in spin ratio at each measured speed,
 /// linearly interpolated between speeds and extrapolated to 30 m/s from the
-/// last two measured rows. Outside that range the endpoint is held.
+/// last two measured rows, with a nonnegative floor to preserve dissipation.
+/// Beyond 30 m/s (or the last measured speed, if larger), the endpoint is held.
 pub fn drag_cd(v: f64, spin: DVec3, tables: &crate::profile::AeroTables) -> f64 {
     let spin_ratio = if v.abs() > 0.0001 {
         spin.length() * BALL_RADIUS / v.abs()
@@ -52,11 +53,13 @@ fn drag_cd_at(v: f64, spin_ratio: f64, tables: &crate::profile::AeroTables) -> f
     }
     let previous = &rows[rows.len() - 2];
     let current = &rows[rows.len() - 1];
-    let extrapolated_speed = v.min(30.0);
+    let extrapolated_speed = v.min(30.0_f64.max(current.speed));
     let t = (extrapolated_speed - previous.speed) / (current.speed - previous.speed);
     let previous_cd = drag_row_cd(previous, spin_ratio);
     let current_cd = drag_row_cd(current, spin_ratio);
-    previous_cd + (current_cd - previous_cd) * t
+    // A declining high-spin tail may cross zero outside the measured domain.
+    // Extrapolation may remove drag, but must never supply energy to the ball.
+    (previous_cd + (current_cd - previous_cd) * t).max(0.0)
 }
 
 /// Sony AI CM(v, |omega|): piecewise linear/quadratic in spin magnitude at
@@ -254,6 +257,49 @@ mod tests {
         let a = air_acceleration(DVec3::new(6.0, 0.0, 0.0), DVec3::ZERO, &p);
         assert!((a.x + 4.608).abs() < 1e-12);
     }
+    #[test]
+    fn extrapolated_drag_never_adds_energy_and_retains_positive_tails() {
+        let mut p = PhysicsProfile::from_json(include_str!(
+            "../../../physics_profiles/measured-v4.json"
+        ))
+        .unwrap();
+        // The zero-spin tail remains positive; the high-spin tail crosses zero.
+        p.aero_tables.as_mut().unwrap().drag_rows = vec![
+            DragRow {
+                speed: 12.5,
+                spin_points: vec![0.0, 2.0],
+                cd_values: vec![0.5, 0.8],
+            },
+            DragRow {
+                speed: 17.5,
+                spin_points: vec![0.0, 2.0],
+                cd_values: vec![0.45, 0.2],
+            },
+        ];
+        p.validate().unwrap();
+        let tables = p.aero_tables.as_ref().unwrap();
+        assert!((drag_cd_at(30.0, 0.0, tables) - 0.325).abs() < 1e-12);
+        assert_eq!(drag_cd_at(30.0, 2.0, tables), 0.0);
+        assert_eq!(drag_cd_at(42.0, 0.0, tables), drag_cd_at(30.0, 0.0, tables));
+        for speed_step in 1..=420 {
+            let speed = speed_step as f64 * 0.1;
+            let velocity = DVec3::X * speed;
+            for spin_ratio_step in 0..=40 {
+                let spin_ratio = spin_ratio_step as f64 * 0.05;
+                let spin = DVec3::Z * (spin_ratio * speed / BALL_RADIUS);
+                let acceleration = air_acceleration(velocity, spin, &p) - GRAVITY;
+                assert!(acceleration.is_finite());
+                assert!(acceleration.dot(velocity) <= 1e-10);
+            }
+        }
+        // Tables may extend past 30 m/s. Do not jump backwards to the value at
+        // 30 as soon as the query leaves their measured domain.
+        let tables = p.aero_tables.as_mut().unwrap();
+        tables.drag_rows[0].speed = 25.0;
+        tables.drag_rows[1].speed = 35.0;
+        assert!((drag_cd_at(36.0, 0.0, tables) - 0.45).abs() < 1e-12);
+    }
+
     #[test]
     fn normal_and_sliding_table() {
         let p = PhysicsProfile::default();

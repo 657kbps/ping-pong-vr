@@ -34,25 +34,30 @@ The script selects the NDK LLVM linker and Android API 26. `--ndk PATH` and `--a
 
 `NativePhysics.kernel()` lazily instantiates `PingPongPhysics`. `NativePhysics.require_runtime()` is the startup gate: it requires `PingPongPhysics`, `RustBallKernel` and `RustSoftNet`, and exits the game with an error when the library is missing. There is no GDScript physics fallback.
 
-The packaged default profile is `res://physics_profiles/measured-v4.json`, which uses the measurement-derived tables documented in [physics-measurements.md](physics-measurements.md). The full current validation report is [physics-validation-report-2026-11-04.md](physics-validation-report-2026-11-04.md). `physics_profiles/default-v1.json` remains the pre-measurement gameplay baseline for calibration comparison.
+The packaged default profile is [measured-v5.json](../physics_profiles/measured-v5.json), which uses the measurement-derived tables documented in [physics-measurements.md](physics-measurements.md). The current results and corrections to the former v4 claims are in [physics-validation-report-2026-11-04.md](physics-validation-report-2026-11-04.md). [default-v1.json](../physics_profiles/default-v1.json) remains the pre-measurement gameplay baseline for calibration comparison.
 
 Rust is the only physics backend. `PINGPONG_BALL_BACKEND`, `PINGPONG_PHYSICS` and the old `pingpong/physics/backend` switch no longer exist. Jolt still owns the paddle bodies used for controller tracking; the ball is a frozen transform host stepped only by `RustBallKernel`, and the net is stepped only by `RustSoftNet`.
 
-Profile priority, from lowest to highest:
+Profile selection, from lowest to highest priority:
 
-1. Exact defaults from `GameConstants`.
-2. `res://physics_profiles/measured-v4.json`.
-3. The project setting `pingpong/physics/profile_path`.
-4. A `user://physics_selection.json` object, for example `{"profile":"user://physics_profiles/custom.json"}`.
-5. The `PINGPONG_PHYSICS_PROFILE` environment variable.
+1. Packaged `res://physics_profiles/measured-v5.json`.
+2. The project setting `pingpong/physics/profile_path`.
+3. A `user://physics_selection.json` object, for example `{"profile":"user://physics_profiles/custom.json"}`.
+4. The `PINGPONG_PHYSICS_PROFILE` environment variable.
+
+Each selected profile is independently parsed and completed by the Rust parser, using the same defaults as direct Rust/CLI loads. It does not inherit omitted fields from the packaged measured profile or the UI's rubber presets. The packaged profile is required at startup; there is no fallback to gameplay constants when it is missing or invalid.
 
 Profile JSON may omit fields, which receive defaults. Optional `table_speed_points`, `table_restitution_values` and `table_friction_values` arrays define interpolated coefficients against normal impact speed; all three default to empty, preserving the scalar coefficients. Nonempty arrays must have matching lengths.
 
-Optional `aero_tables` stores the Sony AI measured aerodynamic model: `drag_rows` contain `speed`, `spin_points` and `cd_values`; `magnus_rows` contain `speed` and the piecewise `m1/s/omega_b/a/b/c` coefficients. When present, the native core evaluates `CD(Re, Sp)` and `CM(v, |omega|)` directly and ignores the legacy one-dimensional `drag_speed_*` / `magnus_*` fields. `measured-v4` additionally scales the 2.5/7.5 m/s drag rows by 0.70 from the AIMY zero-spin train split and the 12.5/17.5 m/s rows by 1.55 from the TT3D full-flight fit; the CM rows stay at the Sony values. Drag rows are linearly interpolated in speed and extrapolated from 17.5 to 30 m/s; Magnus rows are clipped to their measured 2.0–17.0 m/s range.
+Optional `aero_tables` stores the Sony AI aerodynamic prior: `drag_rows` contain `speed`, `spin_points` and `cd_values`; `magnus_rows` contain `speed` and the piecewise `m1/s/omega_b/a/b/c` coefficients. When present, the native core evaluates `CD(Re, Sp)` and `CM(v, |omega|)` directly and ignores the legacy one-dimensional `drag_speed_*` / `magnus_*` fields. In v5, only the 2.5/7.5 m/s drag rows are scaled, by 0.80 from AIMY training groups; 12.5/17.5 m/s rows retain the Sony prior (factor 1.00), and CM is unchanged. TT3D unknown-spin rollouts are diagnostics, not a high-speed fit. The fixed internal holdout and remaining tail errors are described in the measurement report.
+
+Drag rows interpolate linearly in speed. If the last row is below 30 m/s, the last two rows extrapolate to 30 m/s with CD clamped to a minimum of zero, then hold that endpoint. If the table already extends to 30 m/s or above, speeds beyond its last row hold that row instead. Magnus rows hold their 2.0–17.0 m/s endpoint values outside the table. These are extrapolation policies, not evidence of measurement coverage.
+
+The v5 table restitution curve retains low-speed anchors at 0/2 m/s, connects to the plastic-ball red regression in PMC Figure 1 at 5–10 m/s, and holds e(10)=0.7914 above 10 m/s. The published figure uses km/h; its converted law is `e=1.0002-0.02088*abs(vn_mps)`. Impacts above 10 m/s remain unvalidated.
 
 Rubber presets may additionally contain optional `restitution_slope_per_m_s` and `spin_damping`. The former selects the measured linear law `e = e0 + slope * |vn|` instead of the legacy exponential decay; the latter multiplies the ball spin component normal to the contact surface. Omitting either field preserves the old behavior.
 
-A profile must use schema version 1, finite physical coefficients, strictly increasing nonnegative speed points, and equally sized speed/value arrays. Invalid or missing selected profiles keep the last valid/default profile. `NativePhysics.load_profile(path)` explicitly reloads atomically; `profile_json()` returns the effective complete profile for the native live ball. Preset rubbers are shared by the AI, paddle UI and contact solver.
+A profile must use schema version 1, finite physical coefficients, strictly increasing nonnegative speed points, and equally sized speed/value arrays. An invalid or missing selected override retains the packaged profile; an explicit failed reload retains the last valid profile. `NativePhysics.load_profile(path)` reloads atomically; `profile_json()` returns the effective complete profile for the native live ball, with calibration provenance retained for telemetry. Preset rubbers are shared by the AI, paddle UI and contact solver.
 
 ## Live ball and net ownership
 
@@ -72,7 +77,7 @@ python3 tests/run_tests.py --fps 72 90 120 --suite physics_test --suite hit_lab 
 godot --headless --xr-mode off --path . --script tests/native_performance_probe.gd
 ```
 
-The Python runner checks engine diagnostics as well as positive nonempty check counts. It writes suite logs under `tests/results`. The performance probe warms each operation and records mean/p50/p95/p99 microseconds for stroke solving, return-window prediction and an awake net step in separate backend processes. Results include backend, Godot version and physics rate. The measured desktop timings, passed checks and platform coverage are recorded in [native-physics-validation.md](native-physics-validation.md). These desktop timings do not establish a headset frame budget; use the opt-in device telemetry described in [physics-calibration.md](physics-calibration.md) to validate PICO/Quest tracking, latency and timing distributions.
+The Python runner checks engine diagnostics as well as positive nonempty check counts. It writes suite logs under `tests/results`. The performance probe warms each operation and records mean/p50/p95/p99 microseconds for stroke solving, return-window prediction and an awake net step. Results include backend, Godot version and physics rate. The earlier backend migration timings and platform coverage are retained as a historical record in [native-physics-validation.md](native-physics-validation.md); they do not establish v5 performance. Use current logs and the commands above for the active profile, and the opt-in device telemetry described in [physics-calibration.md](physics-calibration.md) to validate PICO/Quest tracking, latency and timing distributions. Desktop timings do not establish a headset frame budget.
 
 The Windows [build_pico_apk.ps1](../tools/build_pico_apk.ps1) and Linux [build_pico_apk.sh](../tools/build_pico_apk.sh) pipelines build the host extension and Android ARM64 extension before exporting and signing. Supply `-AndroidNdk`/`ANDROID_NDK_HOME` or `--android-ndk`, and install the Rust targets with the pinned toolchain. A missing native toolchain/library fails the build rather than silently producing a fallback release. The Android ARM64 library and signed PICO APK have been produced on Linux; the Windows/MSVC path and on-device PICO acceptance still require those SDKs and hardware. See [apk-build.md](apk-build.md) for the separate Windows and Linux steps.
 

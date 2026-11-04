@@ -26,10 +26,13 @@ func _ready() -> void:
 	ball.set_paddles([robot.paddle])
 	ball.simulation_enabled = true
 	await get_tree().physics_frame
-	var state := {"hits": 0, "own": 0, "returned": 0, "nets": 0, "illegal": false, "decisions": []}
+	var state := {"hits": 0, "own": 0, "returned": 0, "nets": 0, "illegal": false, "decisions": [],
+			"face_error": INF, "bat_velocity_error": INF}
 	ball.net_touched.connect(func(_position, _speed): state["nets"] = int(state["nets"]) + 1)
-	ball.paddle_hit.connect(func(_paddle, _pos, _speed, _normal):
+	ball.paddle_hit.connect(func(_paddle, _pos, _speed, normal):
 		state["hits"] = int(state["hits"]) + 1
+		state["face_error"] = normal.angle_to(robot._stroke_front)
+		state["bat_velocity_error"] = ball.last_hit_paddle_velocity.distance_to(robot._stroke_velocity)
 		if int(state["own"]) != 1:
 			state["illegal"] = true
 	)
@@ -87,6 +90,8 @@ func _ready() -> void:
 			state["returned"] = 0
 			state["illegal"] = false
 			state["decisions"] = []
+			state["face_error"] = INF
+			state["bat_velocity_error"] = INF
 			robot.set_rally_active(true)
 			ball.launch_from(shot.get("origin", Vector3(-1.5, 1.0, float(shot["z"]))), shot["v"], shot["spin"])
 			for tick in range(450):
@@ -103,6 +108,14 @@ func _ready() -> void:
 			_check(int(state["own"]) >= 1, label + " fixture bounces on AI side")
 			_check(int(state["hits"]) == 1 and not bool(state["illegal"]), label + " makes one legal physical return")
 			_check(int(state["returned"]) >= 1, label + " lands on player table")
+			if level == 3 and str(shot["name"]) == "fast":
+				# This bounce changes the plan from a near-flat block to a
+				# 45-degree face with only ~50 ms left. The live contact must
+				# use the solved face and velocity, not a still-turning bat.
+				_check(float(state["face_error"]) < deg_to_rad(0.25),
+						label + " reaches the solved face before impact")
+				_check(float(state["bat_velocity_error"]) < 0.05,
+						label + " holds the solved bat velocity at impact")
 			if int(state["returned"]) == 0:
 				print("AI_DIAGNOSTIC ", label, " ball=", ball.global_position, " velocity=", ball.velocity,
 						" bat=", robot.paddle.get_blade_global_position(), " decisions=", state["decisions"])

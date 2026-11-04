@@ -1,4 +1,4 @@
-use pingpong_core::PhysicsProfile;
+use pingpong_core::{integrate_flight, DVec3, PhysicsProfile};
 use std::{
     fs,
     path::PathBuf,
@@ -145,6 +145,166 @@ fn cli_synthetic_fit_reproducible_and_validated() {
             == Some(2)
     );
 }
+fn rollout_request() -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": 1,
+        "flights": [
+            {"id": "low", "initial": {"position": [1.2, 1.1, 0.1],
+                "velocity": [-6.0, 1.2, 0.3], "spin": [30.0, 10.0, 100.0]},
+                "times": [0.0, 0.0013, 0.017, 0.041]},
+            {"id": "high", "initial": {"position": [-1.0, 1.3, -0.1],
+                "velocity": [15.0, 0.8, -0.3], "spin": [-20.0, 50.0, -400.0]},
+                "times": [0.0, 0.0027, 0.03, 0.1]}
+        ]
+    })
+}
+
+#[test]
+fn rollout_matches_exact_runtime_for_each_requested_interval() {
+    let temp = Temp::new();
+    let input = temp.path("rollout.json");
+    let output = temp.path("states.json");
+    let profile_path = temp.path("profile.json");
+    let request = rollout_request();
+    fs::write(&input, serde_json::to_vec(&request).unwrap()).unwrap();
+    for text in [
+        include_str!("../../../physics_profiles/measured-v4.json"),
+        include_str!("../../../physics_profiles/measured-v5.json"),
+    ] {
+        fs::write(&profile_path, text).unwrap();
+        let profile = PhysicsProfile::from_json(text).unwrap();
+        let result = cli(&[
+            "rollout", "--input", &input, "--profile", &profile_path, "--output", &output,
+        ]);
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let response: serde_json::Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(response["schema_version"], 1);
+        assert_eq!(response["profile_id"], profile.profile_id);
+        let flights = response["flights"].as_array().unwrap();
+        assert_eq!(flights.len(), 2);
+        let vector = |value: &serde_json::Value| {
+            DVec3::new(value[0].as_f64().unwrap(), value[1].as_f64().unwrap(), value[2].as_f64().unwrap())
+        };
+        for (flight, expected_input) in flights.iter().zip(request["flights"].as_array().unwrap()) {
+            assert_eq!(flight["id"], expected_input["id"]);
+            let initial = &expected_input["initial"];
+            assert_eq!(flight["states"][0], *initial);
+            let (mut position, mut velocity, mut spin) = (
+                vector(&initial["position"]), vector(&initial["velocity"]), vector(&initial["spin"]),
+            );
+            let times = expected_input["times"].as_array().unwrap();
+            assert_eq!(flight["states"].as_array().unwrap().len(), times.len());
+            let mut previous_time = 0.0;
+            for (state, time) in flight["states"].as_array().unwrap().iter().zip(times) {
+                let time = time.as_f64().unwrap();
+                (position, velocity, spin) = integrate_flight(
+                    position, velocity, spin, time - previous_time, &profile,
+                );
+                previous_time = time;
+                assert!(vector(&state["position"]).distance(position) < 1e-12);
+                assert!(vector(&state["velocity"]).distance(velocity) < 1e-12);
+                assert!(vector(&state["spin"]).distance(spin) < 1e-12);
+            }
+        }
+    }
+}
+
+#[test]
+fn rollout_rejects_invalid_batches_without_overwriting_output() {
+    let temp = Temp::new();
+    let input = temp.path("request.json");
+    let output = temp.path("response.json");
+    let profile = temp.path("profile.json");
+    fs::write(&profile, include_str!("../../../physics_profiles/measured-v5.json")).unwrap();
+    fs::write(&output, b"previous valid output").unwrap();
+    let base = rollout_request();
+    let mut invalid = Vec::new();
+    for times in [vec![], vec![0.0, 0.0], vec![0.2, 0.1], vec![-0.1], vec![5.001], vec![0.0; 2001]] {
+        let mut request = base.clone();
+        request["flights"][1]["times"] = serde_json::json!(times);
+        invalid.push(request);
+    }
+    for level in 0..3 {
+        let mut request = base.clone();
+        match level {
+            0 => request["extra"] = true.into(),
+            1 => request["flights"][0]["extra"] = true.into(),
+            _ => request["flights"][0]["initial"]["extra"] = true.into(),
+        }
+        invalid.push(request);
+    }
+    let mut request = base.clone();
+    request["schema_version"] = 2.into();
+    invalid.push(request);
+    let mut request = base.clone();
+    request["flights"] = serde_json::json!([]);
+    invalid.push(request);
+    let mut request = base.clone();
+    request["flights"][1]["id"] = request["flights"][0]["id"].clone();
+    invalid.push(request);
+    let mut request = base.clone();
+    request["flights"][0]["id"] = "".into();
+    invalid.push(request);
+    let mut request = base.clone();
+    request["flights"] = serde_json::json!(vec![base["flights"][0].clone(); 10_001]);
+    invalid.push(request);
+    let times: Vec<_> = (0..2000).map(|index| index as f64 * 0.001).collect();
+    let flights: Vec<_> = (0..501).map(|index| {
+        let mut flight = base["flights"][0].clone();
+        flight["id"] = format!("flight-{index}").into();
+        flight["times"] = serde_json::json!(times);
+        flight
+    }).collect();
+    invalid.push(serde_json::json!({"schema_version": 1, "flights": flights}));
+    let mut texts: Vec<_> = invalid.iter().map(|request| serde_json::to_string(request).unwrap()).collect();
+    texts.push(serde_json::to_string(&base).unwrap().replace("0.0013", "NaN"));
+    texts.push(serde_json::to_string(&base).unwrap().replace("0.0013", "1e400"));
+    texts.push(serde_json::to_string(&base).unwrap().replace("-6.0", "1e400"));
+    for text in texts {
+        fs::write(&input, text).unwrap();
+        let result = cli(&[
+            "rollout", "--input", &input, "--profile", &profile, "--output", &output,
+        ]);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert_eq!(fs::read(&output).unwrap(), b"previous valid output");
+    }
+}
+
+#[test]
+fn rollout_rejects_input_profile_output_aliases_atomically() {
+    let temp = Temp::new();
+    let input = temp.path("request.json");
+    let profile = temp.path("profile.json");
+    let request = serde_json::to_vec(&rollout_request()).unwrap();
+    let profile_text = include_str!("../../../physics_profiles/measured-v5.json");
+    fs::write(&input, &request).unwrap();
+    fs::write(&profile, profile_text).unwrap();
+    let input_alias = temp.0.join(".").join("request.json");
+    for output in [input.as_str(), profile.as_str(), input_alias.to_str().unwrap()] {
+        let result = cli(&[
+            "rollout", "--input", &input, "--profile", &profile, "--output", output,
+        ]);
+        assert_eq!(result.status.code(), Some(2));
+        assert_eq!(fs::read(&input).unwrap(), request);
+        assert_eq!(fs::read_to_string(&profile).unwrap(), profile_text);
+    }
+    #[cfg(unix)]
+    {
+        let alias = temp.path("request-alias.json");
+        std::os::unix::fs::symlink(&input, &alias).unwrap();
+        assert_eq!(cli(&[
+            "rollout", "--input", &input, "--profile", &profile, "--output", &alias,
+        ]).status.code(), Some(2));
+        assert_eq!(fs::read(&input).unwrap(), request);
+        let hard_alias = temp.path("request-hardlink.json");
+        fs::hard_link(&input, &hard_alias).unwrap();
+        assert_eq!(cli(&[
+            "rollout", "--input", &input, "--profile", &profile, "--output", &hard_alias,
+        ]).status.code(), Some(2));
+        assert_eq!(fs::read(&input).unwrap(), request);
+    }
+}
+
 #[test]
 fn malformed_profiles_and_measurements_exit_nonzero() {
     let temp = Temp::new();

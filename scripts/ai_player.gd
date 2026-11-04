@@ -402,7 +402,15 @@ func _set_pose(center: Vector3, pose_basis: Basis, delta: float, snap: bool = fa
 		next_center = _target_center().move_toward(center, _move_speed() * delta)
 		var current := paddle._target_transform.basis.get_rotation_quaternion()
 		var target := pose_basis.get_rotation_quaternion()
-		next_basis = Basis(current.slerp(target, minf(delta * (35.0 if strike else 18.0), 1.0)))
+		var rotation_weight := minf(delta * 18.0, 1.0)
+		if strike:
+			# A bounce can change the solved face during the backswing. Finish
+			# that turn at the bat's bounded angular speed, then hold the exact
+			# face: exponential smoothing leaves residual rotation at impact
+			# and invalidates the solver's fixed-normal contact prediction.
+			var angle := current.angle_to(target)
+			rotation_weight = minf(GameConstants.PADDLE_MAX_ANGULAR_SPEED * delta / maxf(angle, 0.00001), 1.0)
+		next_basis = Basis(current.slerp(target, rotation_weight))
 	paddle.set_target_transform(Transform3D(next_basis,
 			next_center - next_basis.y * GameConstants.PADDLE_BLADE_OFFSET), snap)
 	if snap:
