@@ -33,7 +33,7 @@ func _run() -> void:
 	_check("effective profile accepted by serde", bool(native.load_profile_json(original)))
 	var parsed: Variant = JSON.parse_string(original)
 	_check("profile schema normalized", int(parsed["schema_version"]) == 1)
-	_check("measured-v3 profile loaded", str(parsed["profile_id"]) == "measured-v3")
+	_check("measured-v4 profile loaded", str(parsed["profile_id"]) == "measured-v4")
 	_check("measured aero tables loaded", parsed.has("aero_tables") 			and (parsed["aero_tables"]["drag_rows"] as Array).size() == 4 			and (parsed["aero_tables"]["magnus_rows"] as Array).size() == 6)
 	var normalized_original := str(native.profile_json())
 	_check("invalid schema rejected atomically", not bool(native.load_profile_json('{"schema_version":2}')) and str(native.profile_json()) == normalized_original)

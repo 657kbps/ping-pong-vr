@@ -159,6 +159,62 @@ def rubber_report(profile):
     return result
 
 
+def magnus_cm(profile, speed, omega):
+    rows = profile["aero_tables"]["magnus_rows"]
+    values = []
+    for row in rows:
+        value = row["m1"] * omega + row["s"] if omega <= row["omega_b"] else row["a"] * omega * omega + row["b"] * omega + row["c"]
+        values.append(max(value, 0.0))
+    clamped = max(rows[0]["speed"], min(speed, rows[-1]["speed"]))
+    for index in range(1, len(rows)):
+        if clamped <= rows[index]["speed"]:
+            t = (clamped - rows[index - 1]["speed"]) / (rows[index]["speed"] - rows[index - 1]["speed"])
+            return values[index - 1] + (values[index] - values[index - 1]) * t
+    return values[-1]
+
+
+def flight_decay_report(profile):
+    rho = 1.225
+    drag_per_cd = 0.5 * rho * math.pi * BALL_RADIUS * BALL_RADIUS / 0.0027
+    magnus_per_cm = rho * (4.0 / 3.0 * math.pi * BALL_RADIUS ** 3) / 0.0027
+    result = {}
+    for initial_speed in (10.0, 15.0, 20.0, 25.0):
+        initial_spin = 100.0 * 2.0 * math.pi
+        position = [0.0, 1.0, 0.0]
+        velocity = [initial_speed, 0.0, 0.0]
+        spin = [0.0, 0.0, initial_spin]
+        elapsed = 0.0
+        dt = 0.0002
+        while position[0] < 1.8:
+            speed = math.sqrt(sum(x * x for x in velocity))
+            omega = math.sqrt(sum(x * x for x in spin))
+            spin_ratio = omega * BALL_RADIUS / max(speed, 1.0e-6)
+            cross = [
+                spin[1] * velocity[2] - spin[2] * velocity[1],
+                spin[2] * velocity[0] - spin[0] * velocity[2],
+                spin[0] * velocity[1] - spin[1] * velocity[0],
+            ]
+            k = drag_per_cd * drag_cd(profile, speed, spin_ratio)
+            a = [
+                -velocity[i] * k * speed + magnus_per_cm * magnus_cm(profile, speed, omega) * cross[i]
+                for i in range(3)
+            ]
+            a[1] -= 9.80665
+            for i in range(3):
+                velocity[i] += a[i] * dt
+                spin[i] *= math.exp(-profile["spin_decay"] * dt)
+                position[i] += velocity[i] * dt
+            elapsed += dt
+        final_speed = math.sqrt(sum(x * x for x in velocity))
+        final_spin = math.sqrt(sum(x * x for x in spin))
+        result[str(initial_speed)] = {
+            "speed_loss_percent": (1.0 - final_speed / initial_speed) * 100.0,
+            "spin_loss_percent": (1.0 - final_spin / initial_spin) * 100.0,
+            "time_s": elapsed,
+        }
+    return result
+
+
 def aimy_report(profile):
     if not AIMY_H5.exists():
         return {"available": False, "reason": "AIMY HDF5 not present"}
@@ -236,7 +292,7 @@ def aimy_report(profile):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", default=str(ROOT / "physics_profiles" / "measured-v3.json"))
+    parser.add_argument("--profile", default=str(ROOT / "physics_profiles" / "measured-v4.json"))
     parser.add_argument("--output", default=str(ROOT / "tests" / "results" / "measured-physics-validation.json"))
     args = parser.parse_args()
     profile = json.loads(Path(args.profile).read_text())
@@ -245,6 +301,7 @@ def main():
         "profile_id": profile["profile_id"],
         "table": table_report(profile),
         "rubber": rubber_report(profile),
+        "flight_decay": flight_decay_report(profile),
         "aimy": aimy_report(profile),
     }
     output = Path(args.output)

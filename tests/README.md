@@ -45,7 +45,10 @@ python tests/analyze_pico_collisions_test.py
 
 ```sh
 PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py
+PYTHONPATH=.tools/pylibs python3 tools/fit_flight_drag.py --profile physics_profiles/measured-v1.json
 ```
+
+`fit_flight_drag.py` 对 AIMY 等轮速轨迹和 TT3D 完整自由飞行段做分段阻力拟合，输出每个速度分箱的尺度中位数；默认输出 `tests/results/flight-drag-fit.json`。
 
 ## 可选开发探针
 

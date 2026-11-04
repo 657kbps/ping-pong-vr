@@ -102,7 +102,7 @@ func _test_air_curves() -> void:
 	var magnus_saturated := GameConstants.magnus_coefficient(6.0, Vector3(0.0, 0.0, 600.0))
 	_check("Magnus saturates at a high spin ratio", magnus_saturated < magnus_linear)
 	_check_range("Magnus reference at 6 m/s", magnus_linear, 0.0035, 0.0055)
-	_check_range("Sony zero-spin drag at 15 m/s", drag_mid, 0.1335, 0.1345)
+	_check_range("high-speed drag at 15 m/s", drag_mid, 0.2070, 0.2085)
 	_check("measured drag trough reduces drag at high spin",
 			GameConstants.drag_coefficient(15.0, Vector3(0.0, 0.0, 900.0)) < drag_mid)
 	_check_range("TT3D/PMC table restitution at 10 m/s", GameConstants.table_coefficients(10.0).x, 0.9455, 0.9465)

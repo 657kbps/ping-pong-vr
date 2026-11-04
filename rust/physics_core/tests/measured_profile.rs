@@ -5,20 +5,20 @@ use pingpong_core::{
 use pingpong_core::DVec3;
 
 fn measured() -> PhysicsProfile {
-    PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v3.json"))
-        .expect("measured-v3.json must parse and validate")
+    PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v4.json"))
+        .expect("measured-v4.json must parse and validate")
 }
 
 #[test]
 fn measured_profile_uses_sony_aero_tables() {
     let profile = measured();
-    assert_eq!(profile.profile_id, "measured-v3");
+    assert_eq!(profile.profile_id, "measured-v4");
     let tables = profile.aero_tables.as_ref().expect("aero tables");
     assert_eq!(tables.drag_rows.len(), 4);
     assert_eq!(tables.magnus_rows.len(), 6);
 
     let (drag_zero, _) = aero_coefficients(DVec3::new(15.0, 0.0, 0.0), DVec3::ZERO, &profile);
-    assert!((drag_zero - 0.47 * AIR_DRAG_PER_CD).abs() < 1.0e-12);
+    assert!((drag_zero - 0.7285 * AIR_DRAG_PER_CD).abs() < 1.0e-12);
     let (drag_low, _) = aero_coefficients(DVec3::new(6.0, 0.0, 0.0), DVec3::ZERO, &profile);
     assert!((drag_low - 0.3556 * AIR_DRAG_PER_CD).abs() < 1.0e-12);
 

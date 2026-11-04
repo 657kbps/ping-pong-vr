@@ -2,13 +2,13 @@
 
 - 日期：2026-11-04
 - 分支：`refactor/rust-only-physics`
-- 当前提交：`d7f92db`
-- 运行时 profile：`physics_profiles/measured-v3.json`（schema v1）
+- 当前工作树：`measured-v4`（见本分支最新提交）
+- 运行时 profile：`physics_profiles/measured-v4.json`（schema v1）
 - 物理后端：Rust GDExtension（`PingPongPhysics` + `RustBallKernel` + `RustSoftNet`），无 GDScript 回退
 - 参考数据目录：`reference_data/table_tennis/`（本地忽略，约 350 MB）
 - 自动验证报告：`tests/results/measured-physics-validation.json`（由 [validate_measured_physics.py](../tools/validate_measured_physics.py) 生成）
 
-> 结论先行：这是一份 **“测量锚定 + 留出集核对”** 报告，不是经过独立设备复现的最终数字孪生。胶皮法向 COR 和台面低速 COR 的拟合质量较好；空气阻力低速段已用 AIMY 修正，但高速段和 Magnus 绝对幅值仍缺少独立真值；速度衰减仍明显偏小。
+> 结论先行：这是一份 **“测量锚定 + 留出集核对”** 报告，不是经过独立设备复现的最终数字孪生。胶皮法向 COR 和台面低速 COR 的拟合质量较好；空气阻力低速段已用 AIMY 修正，高速度段已用 TT3D 完整飞行段校正并把 1.8 m 速度衰减对齐到参考；高速段与 JSTAGE 实验仍存在冲突，Magnus 绝对幅值仍缺少独立真值。
 
 ## 1. 验证范围
 
@@ -120,16 +120,17 @@ delta     = -tangent * (1 + lateral_restitution)
 
 ### 4.2 空气阻力
 
-当前 `measured-v3` 的 `CD` 表（零旋）：
+当前 `measured-v4` 的 `CD` 表（零旋）：
 
 | 速度 | 当前 CD | Sony 原始 CD | 说明 |
 | ---: | ---: | ---: | --- |
 | 2.5 m/s | 0.385 | 0.550 | AIMY 低速修正后 |
 | 6 m/s | 0.356 | 0.508 | 用于普通推挡/弧圈低速段 |
 | 7.5 m/s | 0.343 | 0.490 | AIMY 低速修正后 |
-| 10 m/s | 0.407 | 0.470 | 过渡段 |
-| 12.5–17.5 m/s | 0.470 | 0.470 | 保持 Sony 原表 |
-| 30 m/s | 0.470 | 0.470（Sony 外推） | 高速先验，无独立原始事件 |
+| 10 m/s | 0.536 | 0.470 | 过渡段，受高速度段修正影响 |
+| 12.5–17.5 m/s | 0.729 | 0.470 | TT3D 完整飞行段修正 |
+| 20 m/s 以上 | 0.729 | 0.470（Sony 外推） | TT3D 高速段修正，1.8 m 衰减对齐 ISBS |
+| 30 m/s | 0.729 | 0.470（Sony 外推） | 高速段仍为外推，无独立原始事件 |
 
 运行时换算：
 
@@ -144,19 +145,19 @@ AIMY 零旋验证：
 | --- | ---: | ---: | --- |
 | 旧一维曲线 | 10.9 mm | 63.7 mm | 旧 `default-v1` |
 | `measured-v1` | 9.6 mm | 52.9 mm | Sony 表，未做低速修正 |
-| `measured-v3` | **8.0 mm** | **56.6 mm** | AIMY 80/20 分割，0.70 缩放 |
+| `measured-v4` | **8.0 mm** | **56.6 mm** | AIMY 80/20 分割，0.70 缩放 |
 
 解释：
 
 - AIMY 的绝对误差仍包含发射初始状态拟合误差、约 200 Hz 采样和轨迹噪声；
-- v3 的中位误差低于旧一维曲线，但 p90 仍然有约 56 mm；
+- v4 的中位误差低于旧一维曲线，但 p90 仍然有约 56 mm；
 - 低速段非单调 `CD`（10–12.5 m/s 过渡）是 2.5/7.5 行整体缩放造成的副作用，后续应改成连续修正曲线。
 
 高速阻力对照 JSTAGE：
 
 - JSTAGE 2016 在约 15.1 m/s、零旋附近给出 `CD≈0.421`；
 - 在约 33.9 m/s、自旋比约 0.48 时给出 `CD≈0.354`；
-- 当前 15 m/s 为 `CD=0.470`，30 m/s 以上仍保持 0.470；与 JSTAGE 的绝对水平不一致，说明高速段仍需独立数据校准。
+- `measured-v4` 在 15 m/s 为 `CD=0.729`（TT3D 完整飞行段修正）；JSTAGE 在 15.1 m/s 给出约 0.421。两者方向相反，说明 TT3D 的未测自旋/跟踪误差与 JSTAGE 风洞条件存在冲突；高速 `CD` 仍不能视为最终结论。
 
 ### 4.3 Magnus 力
 
@@ -293,12 +294,12 @@ spin residual / 80 rad/s
 
 | 初速 | 1.8 m 后速度损失 | 转速损失 |
 | ---: | ---: | ---: |
-| 10 m/s | 18.4% | 5.8% |
-| 15 m/s | 19.3% | 3.9% |
-| 20 m/s | 19.7% | 3.0% |
-| 25 m/s | 21.2% | 2.4% |
+| 10 m/s | 21.1% | 6.0% |
+| 15 m/s | 27.7% | 4.2% |
+| 20 m/s | **28.6%** | **3.2%** |
+| 25 m/s | 30.1% | 2.6% |
 
-2002 ISBS 参考为速度损失约 **29%**、转速损失约 **3.5%**。当前转速损失在 20 m/s 附近接近参考，但速度损失只有约 20%，**端到端速度衰减仍明显偏小**。这不是台面/胶皮参数造成的，优先检查空气阻力曲线和参考数据的初始速度定义。
+2002 ISBS 参考为速度损失约 **29%**、转速损失约 **3.5%**。`measured-v4` 在 20 m/s 的速度损失为 **28.6%**，已基本对齐；这是 P0 的主要完成标志。但 15 m/s 以上的 `CD` 同时与 JSTAGE 风洞值冲突，因此“速度衰减拟合对齐”不等于“高速阻力物理解释已经闭合”。
 
 ### 4.9 端到端行为回归
 
@@ -321,7 +322,7 @@ Rust：
 
 完整批量 runner 偶尔会在 headless 环境输出既有的 Jolt job-system warning 并被 runner 标红，但这不是物理断言失败；本报告采用检查项本身的 0 failures 统计。单独重跑 `runtime_test` 和 `ai_test` 可以干净通过。
 
-AI `high_arc` 已在 `measured-v3` / 低阻力 0.70 下重标定：
+AI `high_arc` 已在 `measured-v4` / 低阻力 0.70、高速度段 1.55 下重标定：
 
 - 夹具从 `(5.0, 3.2, 0.0)` 调整为 `(4.5, 3.2, 0.0)`；
 - AI 对下降中的高球允许最高 `2.10 m` 的接球窗口（正常球仍为 `1.95 m`）；
@@ -339,19 +340,21 @@ AI `high_arc` 已在 `measured-v3` / 低阻力 0.70 下重标定：
 | 球台高速 COR | C+：回归先验，无原始留出集 | PMC 回归 10–30 m/s |
 | 胶皮切向响应 | C+：有效模型拟合，物理可解释性有限 | contact score 0.19 |
 | Magnus 绝对幅值 | C：仅方向/趋势 sanity check | AIMY 无直接转速真值 |
-| 飞行速度衰减 | D：明显偏小 | 19.7% vs 参考 29% |
+| 飞行速度衰减 | B+：与 1.8 m 参考对齐 | 28.6% vs 参考 29%；但高速 CD 与 JSTAGE 冲突 |
 | 端到端游戏行为 | A-：native 回归稳定 | 1273 项检查 0 失败 |
 
 ## 6. 主要缺口与优化优先级
 
-### P0：速度衰减
+### P0：速度衰减（已完成本轮）
 
-当前 20 m/s 飞行速度损失 19.7%，参考约 29%。这是影响落点最直接的误差来源。建议：
+`measured-v4` 把 12.5/17.5 m/s 的 `CD` 行从 Sony 基准上调 1.55×，使 20 m/s、1.8 m 的速度损失从 19.7% 提升到 **28.6%**，对齐 2002 ISBS 的约 29%。该因子来自 TT3D 完整自由飞行段拟合的高速度段中位数（6–12 m/s 约 1.3–1.5），并用 1.8 m 参考做最终取舍。
 
-1. 用 AIMY 的全部飞行段拟合速度衰减，而不是只用零旋前 0.2 s；
-2. 复查 2002 数据中 `-29%` 对应的初始速度和测量距离；
-3. 用 TT3D 的自由飞行段做独立的“速度-距离”曲线核对；
-4. 在阻力曲线上增加 10–30 m/s 的独立高速数据点，而不是只依赖 PMC 回归。
+仍建议继续做：
+
+1. 用 AIMY 与 TT3D 的完整飞行段拟合连续的速度修正曲线，而不是两个分段常数；
+2. 复核 2002 数据的初始速度和测量距离；
+3. 用独立的高速风洞/飞行数据解决 TT3D 与 JSTAGE 的 `CD` 冲突；
+4. 在新数据到来前，把 15 m/s 以上的 `CD` 标为“多源冲突/待定”，不要对外声称已定标。
 
 ### P1：高速台面数据
 
@@ -390,13 +393,16 @@ AI `high_arc` 已在 `measured-v3` / 低阻力 0.70 下重标定：
 # 1. 生成数据验证报告（需要 h5py/numpy 读取 AIMY；缺失时只跳过 AIMY 段）
 PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py
 
-# 2. Rust 核心/属性测试
+# 2. 重跑 AIMY + TT3D 完整飞行段阻力拟合
+PYTHONPATH=.tools/pylibs python3 tools/fit_flight_drag.py --profile physics_profiles/measured-v1.json
+
+# 3. Rust 核心/属性测试
 CARGO_HOME="$PWD/.cargo-cache" cargo test --locked --manifest-path rust/Cargo.toml --workspace
 
-# 3. Godot 原生回归
+# 4. Godot 原生回归
 XDG_DATA_HOME="$PWD/.godot_appdata" python3 tests/run_tests.py
 
-# 4. 调度帧率
+# 5. 调度帧率
 XDG_DATA_HOME="$PWD/.godot_appdata" python3 tests/run_tests.py --fps 72 90 120 \
   --suite physics_test --suite hit_lab --suite ai_test
 ```
@@ -411,6 +417,7 @@ XDG_DATA_HOME="$PWD/.godot_appdata" python3 tests/run_tests.py --fps 72 90 120 \
 - 胶皮法向 COR 在独立 test 分割上有可量化拟合（RMSE 0.024–0.035），显著优于旧模型；
 - 台面低速 COR 在 TT3D eval 上 RMSE 0.055，和实验数据自身的离散度同量级；
 - 低速零旋阻力通过 AIMY 留出验证，中位轨迹误差约 8 mm；
+- 20 m/s、1.8 m 飞行速度损失达到 28.6%，基本对齐 29% 参考；
 - 统一 Rust 物理后端的所有 1273 项回归检查通过。
 
 仍不应声称：
@@ -418,6 +425,6 @@ XDG_DATA_HOME="$PWD/.godot_appdata" python3 tests/run_tests.py --fps 72 90 120 \
 - “已经完成真实乒乓球数字孪生”；
 - “10–30 m/s 台面 e 已验证”；
 - “Magnus 绝对幅值已验证”；
-- “飞行速度衰减已拟合准确”。
+- “高速空气阻力已经独立验证”。
 
-下一步最有价值的工作是 **重新标定 1.8 m 速度衰减和高速台面原始数据**，而不是继续微调当前台面/胶皮预设。
+下一步最有价值的工作是 **解决 TT3D 与 JSTAGE 的高速 `CD` 冲突、补高速台面原始数据**；速度衰减本身已经用 `measured-v4` 对齐到参考。
