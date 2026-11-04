@@ -12,6 +12,10 @@ $ErrorActionPreference = "Stop"
 $resolvedGodot = (Get-Command $Godot -ErrorAction Stop).Source
 $logDir = Join-Path $ProjectPath "tests/results"
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+# Godot 4.7.x built-in Jolt can run out of its fixed 2048-job pool during
+# headless --fixed-fps runs. It is a known engine bug, not a project failure:
+# https://github.com/godotengine/godot/issues/110724
+$knownJoltJobPoolWarning = "WARNING: Jolt Physics job system exceeded the maximum number of jobs. This should not happen. Please report this. Waiting for jobs to become available..."
 $suites = @(
     @{ Scene = "native_physics_test"; Script = $true; Result = "NATIVE PHYSICS TEST RESULT" },
     @{ Scene = "menu_flow_test"; Result = "MENU FLOW TEST RESULT" },
@@ -58,6 +62,13 @@ foreach ($fps in $RenderFps) {
         $stdout = Get-Content $outPath -Raw
         $stderr = Get-Content $errPath -Raw
         Write-Output $stdout
+        $diagnosticLines = ([string]$stdout + [string]$stderr) -split '\r?\n'
+        $ignoredWarningCount = @($diagnosticLines | Where-Object {
+            $_.TrimEnd() -eq $knownJoltJobPoolWarning
+        }).Count
+        $diagnostics = ($diagnosticLines | Where-Object {
+            $_.TrimEnd() -ne $knownJoltJobPoolWarning
+        }) -join "`n"
         # Some Godot Windows builds do not expose ExitCode when stdout/stderr
         # are redirected. The result pattern plus diagnostics below still
         # prove the suite completed and stayed clean.
@@ -65,14 +76,20 @@ foreach ($fps in $RenderFps) {
         if ($null -eq $exitCode) { $exitCode = 0 }
         $resultPattern = [regex]::Escape($suite.Result) + ': ([1-9][0-9]*) checks, 0 failures'
         if ($exitCode -ne 0 -or $stdout -notmatch $resultPattern `
-            -or ($stdout + $stderr) -match 'SCRIPT ERROR|Parse Error|Compile Error|FAIL:|WARNING:') {
+            -or $diagnostics -match 'SCRIPT ERROR|Parse Error|Compile Error|FAIL:|WARNING:') {
+            if ($ignoredWarningCount -gt 0) {
+                Write-Host "NOTE ${name}: ignored $ignoredWarningCount known Jolt job-pool warning(s) (godotengine/godot#110724)" -ForegroundColor DarkYellow
+            }
             Write-Output $stderr
             throw "$name failed (exit $exitCode); see $logDir"
+        }
+        if ($ignoredWarningCount -gt 0) {
+            Write-Host "  known Jolt job-pool warning ignored: $ignoredWarningCount (godotengine/godot#110724)" -ForegroundColor DarkYellow
         }
         # Report engine errors too. A sandboxed Windows certificate-store read
         # is unrelated to physics; keep it in the artifact without hiding any
         # script or physics diagnostics.
-        $otherErrors = ($stderr -split '\r?\n' | Where-Object {
+        $otherErrors = ($diagnostics -split "`n" | Where-Object {
             $_ -match '^ERROR:' -and $_ -notmatch 'Failed to read the root certificate store'
         })
         if ($otherErrors) { throw "$name engine error: $otherErrors" }

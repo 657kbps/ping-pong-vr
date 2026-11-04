@@ -151,10 +151,12 @@ CARGO_HOME="$PWD/.cargo-cache" cargo bench --locked --manifest-path rust/Cargo.t
 | Rust workspace | 单元、CLI、恢复、分配与性质测试成功；见 [Rust 日志](../tests/results/measured-v5-rust-tests.log) |
 | Linux release 扩展 | 重建成功；见[原生构建日志](../tests/results/measured-v5-native-build.log) |
 | Python 校准回归 | 成功，已设置原生 CLI 并执行完整轨迹一致性检查；见 [Python 日志](../tests/results/measured-v5-python-tests.log) |
-| 完整 Godot，72/90/120 FPS | 所有套件断言零失败，但 runner 返回 1；72 FPS 的 runtime 套件及三个帧率的 AI 套件出现 Jolt job-pool warning，不能报告为全绿；见[完整 Godot 日志](../tests/results/measured-v5-godot-full.log) |
+| 完整 Godot，72/90/120 FPS | 所有套件断言零失败；本日志生成时 runner 因下述 Jolt job-pool warning 返回 1（当前 runner 已按精确 warning 计数豁免，见文末更新）；72 FPS 的 runtime 套件及三个帧率的 AI 套件出现该 warning；见[完整 Godot 日志](../tests/results/measured-v5-godot-full.log) |
 | Criterion | 基准成功运行，含旧一维配置及 v4/v5 测量配置的实际工作负载；预热、测量窗口和样本量见 [Criterion 日志](../tests/results/measured-v5-criterion.log) |
 | 桌面 profile 对照 | 同一 Rust 内核、相同 probe 下配对比较 v4/v5，未见明显性能退化；环境、CPU、引擎、预热、样本和 p95/p99 见[性能对照 JSON](../tests/results/measured-v5-performance-comparison.json) |
 
-Jolt 的 `job system exceeded the maximum number of jobs` warning 可用[最小复现脚本](../tests/results/ai-v5-jolt-minimal.gd)触发：单一带球形碰撞体的刚体、没有 AI，循环只等待物理帧，不持续创建或销毁资源；见[最小复现日志](../tests/results/ai-v5-jolt-minimal-delay1.log)。另一个仅用于诊断的[本地 helper](../tests/results/ai-v5-jolt-paced.gd)在每次 idle 加 `OS.delay_usec(1000)` 后，AI 的 [72 FPS](../tests/results/ai-v5-jolt-paced-72.log)、[90 FPS](../tests/results/ai-v5-jolt-paced-90.log)、[120 FPS](../tests/results/ai-v5-jolt-paced-120.log)运行均未出现 warning。这些证据支持 warning 与无墙钟节奏的 `--fixed-fps` 执行及引擎 worker 回收时序有关，尚不代表已修复；生产代码没有加入该延时，正式 runner 的失败状态仍保留。
+Jolt 的 `job system exceeded the maximum number of jobs` warning 可用[最小复现脚本](../tests/results/ai-v5-jolt-minimal.gd)触发：单一带球形碰撞体的刚体、没有 AI，循环只等待物理帧，不持续创建或销毁资源；见[最小复现日志](../tests/results/ai-v5-jolt-minimal-delay1.log)。另一个仅用于诊断的[本地 helper](../tests/results/ai-v5-jolt-paced.gd)在每次 idle 加 `OS.delay_usec(1000)` 后，AI 的 [72 FPS](../tests/results/ai-v5-jolt-paced-72.log)、[90 FPS](../tests/results/ai-v5-jolt-paced-90.log)、[120 FPS](../tests/results/ai-v5-jolt-paced-120.log)运行均未出现 warning。这些证据支持 warning 与无墙钟节奏的 `--fixed-fps` 执行及引擎 worker 回收时序有关，尚不代表已修复；生产代码没有加入该延时。正式 runner 已对该条 warning 做精确计数豁免（见下），其他 warning 仍保留失败状态。
+
+> 2026-11-04 更新：`tests/run_tests.py` 与 `tests/run_tests.ps1` 只对这条警告的完整原文做计数豁免，日志仍原样保存并打印忽略次数；任何其他 `WARNING:` 仍导致失败。该处理仅让 headless `--fixed-fps` 回归反映真实断言结果，不代表上游引擎缺陷已修复；[godotengine/godot#110724](https://github.com/godotengine/godot/issues/110724) 修复并升级 Godot 后应删除白名单。
 
 性能对照 JSON 比较的是同一当前内核上的两个 profile；Criterion 相对本地历史基线的 change 提示不是同条件 v4→v5 的配对结论。两者都不能据此推算设备 FPS。桌面无头回归也不能验证头显追踪延迟、击球手感、声音触觉或持续 90 FPS；本报告不声称这些项目已经验收。

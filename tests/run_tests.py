@@ -29,6 +29,30 @@ SUITES = {
     "collision_capture_test": ("gd", "COLLISION CAPTURE TEST RESULT"),
 }
 
+# Godot 4.7.x built-in Jolt can run out of its fixed 2048-job pool during
+# headless --fixed-fps runs. It is a known engine bug, not a project failure:
+# https://github.com/godotengine/godot/issues/110724
+JOLT_JOB_POOL_WARNING = (
+    "WARNING: Jolt Physics job system exceeded the maximum number of jobs. "
+    "This should not happen. Please report this. Waiting for jobs to become available..."
+)
+KNOWN_ENGINE_WARNINGS = {
+    JOLT_JOB_POOL_WARNING: "godotengine/godot#110724",
+}
+
+
+def split_known_warnings(text):
+    """Return diagnostics without known engine warnings and their counts."""
+    kept = []
+    ignored = {}
+    for line in text.splitlines():
+        warning = line.rstrip()
+        if warning in KNOWN_ENGINE_WARNINGS:
+            ignored[warning] = ignored.get(warning, 0) + 1
+        else:
+            kept.append(line)
+    return "\n".join(kept), ignored
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -42,6 +66,7 @@ def main():
     env.setdefault("XDG_CONFIG_HOME", str(ROOT / ".godot_localappdata"))
     env.setdefault("XDG_DATA_HOME", str(ROOT / ".godot_appdata"))
     failures = []
+    ignored_warnings = []
     for fps in options.fps:
         suites = options.suite or list(SUITES)
         # Native registration is mandatory and always runs first.
@@ -58,20 +83,32 @@ def main():
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=55)
                 text = run.stdout
                 (output / f"{name}.log").write_text(text)
-                errors = re.search(r"SCRIPT ERROR|Parse Error|Compile Error|FAIL:|WARNING:", text)
-                other_errors = [line for line in text.splitlines() if line.startswith("ERROR:")
+                filtered_text, ignored = split_known_warnings(text)
+                ignored_count = sum(ignored.values())
+                errors = re.search(r"SCRIPT ERROR|Parse Error|Compile Error|FAIL:|WARNING:", filtered_text)
+                other_errors = [line for line in filtered_text.splitlines() if line.startswith("ERROR:")
                                 and "Failed to read the root certificate store" not in line]
                 matched = re.search(re.escape(result) + r": ([1-9][0-9]*) checks, 0 failures", text)
                 if run.returncode or errors or other_errors or not matched:
                     failures.append(name)
+                    if ignored_count:
+                        print(f"NOTE {name}: ignored {ignored_count} known Jolt job-pool warning(s) "
+                              "(godotengine/godot#110724)", flush=True)
                     print(text, flush=True)
                 else:
-                    print(f"PASS {name}: {matched.group(1)} checks", flush=True)
+                    suffix = ""
+                    if ignored_count:
+                        suffix = f" [known Jolt job-pool warning ignored: {ignored_count}; godotengine/godot#110724]"
+                        ignored_warnings.append((name, ignored_count))
+                    print(f"PASS {name}: {matched.group(1)} checks{suffix}", flush=True)
             except subprocess.TimeoutExpired as error:
                 failures.append(name)
                 text = str(error.stdout or "") + str(error.stderr or "")
                 (output / f"{name}.log").write_text(text)
                 print(f"FAIL {name}: exceeded 55 seconds", flush=True)
+    if ignored_warnings:
+        print("Known engine warnings ignored: "
+              + ", ".join(f"{name} x{count}" for name, count in ignored_warnings))
     print("Failed suites: " + ", ".join(failures) if failures else "All Godot suites passed.")
     return int(bool(failures))
 

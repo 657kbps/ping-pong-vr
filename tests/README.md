@@ -11,6 +11,8 @@ $godot = 'godot'
 
 [run_tests.ps1](run_tests.ps1) 包含菜单流程、运行时冒烟、物理、接触实验、AI、球网、球馆环境、音频、轻震，以及 Cycles 合批和动态物件受光回归。每个套件都要求非空检查结果、0 失败，并检查退出状态、脚本错误、引擎错误与警告。Windows 根证书库读取错误按现有规则单独豁免。
 
+唯一的已知引擎警告例外是 Godot 4.7.x 内置 Jolt 在 headless `--fixed-fps` 运行时可能打印的 `Jolt Physics job system exceeded the maximum number of jobs...`。`run_tests.py` 与 `run_tests.ps1` 只对完整原文的该行做计数豁免，日志仍原样保存并打印忽略次数；其他任何 `WARNING:` 仍导致失败。该豁免不代表引擎问题已修复，详见上游 [godotengine/godot#110724](https://github.com/godotengine/godot/issues/110724)，升级到带官方修复的 Godot 后应删除。
+
 `RenderFps` 控制固定显示帧率，物理频率仍为项目设置的 180 Hz。各套件输出会写入 `tests/results/`；目录内容是本地产物，只有 `.gdignore` 入库。相机机位等稳定输入放在 [fixtures/cycles/views.json](fixtures/cycles/views.json)。
 
 ## Rust 原生回归
