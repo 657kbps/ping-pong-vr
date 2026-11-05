@@ -3,7 +3,7 @@ extends Node
 
 # Debug logging system for VR Table Tennis physics, tracking, and feel analysis.
 # Only enabled in debug builds (OS.is_debug_build()) or when launched with --debug-log.
-# Logs to res://debug_session.log (or user://debug_session.log fallback).
+# Logs to an app-scoped, per-session Android file; desktop uses the project log.
 
 const LOG_FILE_RES := "res://debug_session.log"
 const LOG_FILE_USER := "user://debug_session.log"
@@ -52,7 +52,7 @@ func setup(main_ref: Node3D, human_ref: HumanPlayer, ai_ref: AIPlayer,
 
 	var args := OS.get_cmdline_args()
 	args.append_array(OS.get_cmdline_user_args())
-	enabled = OS.is_debug_build() or OS.has_feature("debug") or args.has("--debug-log") or args.has("--log")
+	enabled = AppBuild.diagnostics_allowed() and (OS.is_debug_build() or OS.has_feature("debug") or args.has("--debug-log") or args.has("--log"))
 	# Automated suites instantiate the main scene too.  Never let a test run
 	# append synthetic 0.3 s sessions to the player's real telemetry log.
 	if args.has("--no-debug-log") or args.has("--run-tests"):
@@ -82,6 +82,17 @@ func _exit_tree() -> void:
 
 
 func _open_log_file() -> void:
+	if OS.has_feature("android"):
+		var android_directory := AppBuild.android_files_dir().path_join("debug_logs")
+		var error := DirAccess.make_dir_recursive_absolute(android_directory)
+		if error == OK:
+			var session := "%s-%s" % [int(Time.get_unix_time_from_system()), Time.get_ticks_usec()]
+			log_path = "%s/%s.log" % [android_directory, session]
+			_file = FileAccess.open(log_path, FileAccess.WRITE)
+			if _file != null:
+				print("[DebugLogger] Active -> ", log_path)
+				return
+		push_warning("Android diagnostic log unavailable; falling back to user storage")
 	var path_to_use := LOG_FILE_RES
 	if FileAccess.file_exists(LOG_FILE_RES):
 		var check := FileAccess.open(LOG_FILE_RES, FileAccess.READ)
@@ -114,8 +125,8 @@ func _log_header() -> void:
 	var xr_interface := XRServer.find_interface("OpenXR")
 	if xr_interface != null:
 		_log("SYSTEM", "XR Interface: %s (initialized=%s)" % [xr_interface.get_name(), xr_interface.is_initialized()])
-	_log("SYSTEM", "Contact model: oriented approach gate + pre-solve commanded bat velocity; contact episodes + 150 ms stroke recontact guard; hit snapshots v3; two-sided shape-swept pose correction")
-	_log("SYSTEM", "Physics rate: %d Hz | Godot RigidBody3D/Jolt solver with continuous CD" % [
+	_log("SYSTEM", "Contact model: oriented approach gate + pre-solve commanded bat velocity; contact episodes with geometric separation; hit snapshots v3; two-sided shape-swept pose correction")
+	_log("SYSTEM", "Physics rate: %d Hz | Rust ball/net solver; Jolt paddle body and controller tracking" % [
 		Engine.physics_ticks_per_second
 	])
 	_log("SYSTEM", "Jolt limits: max_linear=%.1f m/s max_angular=%.1f rad/s | bounce_threshold=%.3f m/s | penetration_slop=%.4f m" % [
@@ -163,6 +174,7 @@ func _log_header() -> void:
 
 func _connect_signals() -> void:
 	if _ai != null:
+		_ai.diagnostics_enabled = true
 		_ai.decision.connect(func(event: String, details: String):
 			_log("AI_DECISION", "%s %s" % [event, details])
 		)
@@ -257,10 +269,13 @@ func _log_telemetry_snapshot() -> void:
 	if _ai != null and _ai.paddle != null:
 		var ai_pad := _ai.paddle
 		var ai_target := ai_pad._target_transform * Vector3(0.0, GameConstants.PADDLE_BLADE_OFFSET, 0.0)
-		_log("AI_MOTION", "phase=%s blade=(%s) target_error_mm=%.1f velocity=(%s) normal=(%s)" % [
+		_log("AI_MOTION", "phase=%s blade=(%s) target_error_mm=%.1f velocity=(%s) normal=(%s) grip=(%s) shaft=(%s) angular=(%s) hand=%s planned_v=(%s) driver_v=(%s) remaining=%.4f" % [
 			AIPlayer.Phase.keys()[_ai.phase], _v3(ai_pad.get_blade_global_position()),
 			ai_target.distance_to(ai_pad.get_blade_global_position()) * 1000.0,
-			_v3(ai_pad.get_contact_velocity(ai_pad.get_blade_global_position())), _v3(ai_pad.global_basis.z)])
+			_v3(ai_pad.get_contact_velocity(ai_pad.get_blade_global_position())), _v3(ai_pad.global_basis.z),
+			_v3(ai_pad.global_position), _v3(ai_pad.global_basis.y), _v3(ai_pad._commanded_angular_velocity),
+			"backhand" if _ai._backhand else "forehand", _v3(_ai._stroke_velocity), _v3(_ai._motion.velocity),
+			_ai._contact_at - _ai._time])
 	if _human != null and _human.paddle != null:
 		var pad := _human.paddle
 		var target_blade := pad._target_transform * Vector3(0.0, GameConstants.PADDLE_BLADE_OFFSET, 0.0)

@@ -4,22 +4,15 @@ Collision capture is opt-in and intended for interactive reproduction of paddle 
 
 ## Enable and collect
 
-The Android performance configuration maps these keys before constructing the world:
-
-```json
-{
-  "physics_telemetry": true,
-  "physics_collision_capture": true
-}
-```
-
-These select `physics/telemetry/enabled` and `physics/telemetry/collision_capture`. The [interactive fixture](../tests/fixtures/performance/pico-collision-capture.json) preserves normal gameplay and camera control. On Android, JSONL is written to `/sdcard/Android/data/com.miragevr.tt/files/physics_telemetry`, readable over ADB; the normal desktop destination is `user://physics_telemetry`. Verify the `PHYSICS_BACKEND` startup record reports `native_available=true` and `ball_backend=rust`. The detailed collision trace currently covers the native ball backend.
+Build and install the [interactive diagnostic APK](apk-build.md#51-实机诊断包) with `--diagnostics` (Linux) or `-Diagnostics` (Windows). It enables `physics/telemetry/enabled` and `physics/telemetry/collision_capture`, keeps normal graphics and live input, and ignores old performance overrides. The package is `com.miragevr.debug_tt`; Android JSONL is written to `/sdcard/Android/data/com.miragevr.debug_tt/files/physics_telemetry`. The desktop destination remains `user://physics_telemetry`.
 
 ```bash
-python3 tools/run_pico_performance.py --serial 192.168.1.244:5555 \
-  --config tests/fixtures/performance/pico-collision-capture.json \
-  --name pico-human-collisions --seconds 180 --collect-telemetry
+adb -s DEVICE_SERIAL shell am start -n com.miragevr.debug_tt/com.godot.game.GodotAppLauncher
+# Reproduce the issue, then collect the sessions.
+adb -s DEVICE_SERIAL pull /sdcard/Android/data/com.miragevr.debug_tt/files/physics_telemetry tests/results/pico-human-collisions/
 ```
+
+Verify the `PHYSICS_BACKEND` startup record reports `native_available=true` and `ball_backend=rust`. The ordinary release APK disables detailed capture. Historical captures and collector commands targeting `com.miragevr.tt` refer to the former shared package; the [interactive fixture](../tests/fixtures/performance/pico-collision-capture.json) remains useful for desktop and historical workflows.
 
 A `collision_tick` is emitted only while the ball begins within 0.45 m plus one ball tick's travel of a paddle blade center. Disabled paddles still participate in this proximity check and appear in tracking snapshots. No detailed clocks, transforms, counters or JSON records are collected when the capture setting is false.
 
@@ -29,7 +22,7 @@ Use short groups of gestures and record their wall-clock times or identify the i
 2. Move the bat straight through the ball with little wrist rotation.
 3. Repeat with translation plus wrist rotation, then try a slow tangential brush.
 4. Compare central hits with rim and handle passes.
-5. If a symptom occurs during a quick second contact by the same bat, record that separately so the existing 150 ms guard can be assessed.
+5. Record quick second contacts by the same bat separately. Current physics rearms after geometric separation; older captures may contain the removed 150 ms physical cooldown.
 
 Do not change restitution, spin, grip geometry or tracking gains between the first captures; those changes would obscure the source of the discrepancy.
 
@@ -48,6 +41,7 @@ For contact-free ticks it independently reconstructs the 1 ms flight integration
 
 | Classification | Evidence |
 | --- | --- |
+| `disabled_paddle_snapshot_overlap` | The ball overlaps the disabled paddle's captured physical geometry by more than 1 mm. This establishes an intangible paddle at that instant; disabled motion is unavailable for swept reconstruction. |
 | `ccd_miss_candidate` | Deep independent intersection, allowed native sweeps, no native blade or handle candidate. |
 | `approach_filter_miss_candidate` | Deep approaching intersection and a native candidate rejected as separating. |
 | `cooldown_suppressed_intersection` | Deep independent intersection; all queries skipped by the existing same-bat cooldown. |
@@ -58,7 +52,7 @@ For contact-free ticks it independently reconstructs the 1 ms flight integration
 | `contact_point_velocity_mismatch` | Recorded contact point velocity differs from the velocity at the interpolated contact-time COM by more than 0.001 m/s. |
 | `rubber_law_mismatch` | Recorded outgoing velocity differs from the independently evaluated configured rubber law by more than 0.001 m/s. |
 
-A cooldown or episode exclusion describes current policy, not automatically a bug. Small direction residual establishes consistency with the configured model; it does not establish that the controller orientation or rubber model matches a player's intention.
+Current physics rearms physical contact after 2 mm clearance from both blade and grip, while scoring requires 6 cm clear separation or another intervening collider contact. Continuous contacts retain physical responses and telemetry but increment scoring only once; no time cooldown suppresses a true rapid separated second hit. Historical cooldown exclusions identify the old 150 ms collision skip; current physics uses geometric contact episodes and retains the cooldown diagnostic fields as zero for trace compatibility. Episode exclusions prevent duplicate impulses until the bat and ball separate. The independent rubber calculation supports both legacy exponential restitution and measured linear restitution with normal spin damping. Small residuals establish consistency with the configured model; they do not establish that controller orientation or rubber parameters match a player's intention.
 
 ## Trace schema
 
@@ -72,7 +66,7 @@ The existing JSONL envelope remains schema version 1: `event`, `monotonic_us`, `
 - `ball_before`: center position, linear velocity and spin actually passed to the kernel.
 - `paddle_motions`: exact native kinematic inputs: id, start/end origin and rotation, COM velocity, angular velocity, initial world COM, and both rubber profiles. Rotation values are converted from Godot Quaternion to XYZW arrays only for JSON serialization.
 - `tracking`: each valid paddle, including disabled paddles. Includes physical, target, visual, solver-start and solver-reconciled poses; target/visual/solver monotonic sample clocks and physics frames; measured grip/COM/engine velocities; local COM; collision enable flag; tracking errors. These clocks indicate when this application sampled/reconciled a pose, not when the XR hardware measured it.
-- `kernel_result`: native final state, ordered events and net events, native tick-start clock, plus per-paddle counters. Contact events include incoming/outgoing center positions, incoming/outgoing velocity and spin, normal, contact time, contact point velocity and rubber flag.
+- `kernel_result`: native final state, ordered events and net events, native tick-start clock, plus per-paddle counters. Contact events include incoming/outgoing center positions, incoming/outgoing velocity and spin, normal, contact time, contact point velocity, rubber flag and `new_stroke`. `new_stroke=false` on a paddle event means a real physical continuation of the same scoring stroke; it still changes ball motion and appears in telemetry, but does not emit another gameplay hit. The corresponding `paddle_hit` telemetry record also carries this flag. Older captures omit it.
 - `gameplay_after`: the ball state and active/held/simulation flags after gameplay event dispatch.
 
 Native per-paddle counters include `episode_at_start`, `cooldown_at_start_s`, `episode_skip_substeps`, `cooldown_skip_substeps`, `sweeps`, `blade_candidates`, `handle_candidates`, and `separating_candidates`. Counts describe substep queries, so they may exceed one per physics tick. A candidate can lose to an earlier table/other contact. Contact episode/cooldown state persists between ticks and is reset on a ball reset.

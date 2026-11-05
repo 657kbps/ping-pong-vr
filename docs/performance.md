@@ -20,7 +20,7 @@
 
 90 Hz 对应约 11.11 ms 的显示周期。启动日志中“请求 90 Hz”或 runtime 当前为 90 Hz，均不能证明每帧工作在预算内。Android 本轮优化保持原生分辨率、4× MSAA 和当前图集画质；桌面通用 MSAA 值与 Android 覆盖值应分别解释。固定站立机位和左右环视曾漏掉真实对局的俯视、贴网与近拍负载，不能据此声明普通对局稳定达标。
 
-Compatibility 默认不启用 Vulkan VRS；固定 FFR 通过 runtime 路径设置。诊断配置可以覆盖渲染缩放、FFR、VRS 和 MSAA，因此复测前应检查是否残留设备端 `performance.json`。读取位置和覆盖逻辑见[运行入口](../scripts/main.gd)与[可选性能采样器](../scripts/performance_probe.gd)。正式默认值不能根据一次带诊断覆盖的运行反推。
+Compatibility 默认不启用 Vulkan VRS；固定 FFR 通过 runtime 路径设置。旧诊断构建和桌面性能配置可以覆盖渲染缩放、FFR、VRS 和 MSAA，因此复测前应确认构建模式及配置。当前[正式 APK 与交互式诊断 APK](apk-build.md#51-实机诊断包) 忽略历史 `performance.json`；正式包还会关闭详细遥测。读取位置和覆盖逻辑见[运行入口](../scripts/main.gd)与[可选性能采样器](../scripts/performance_probe.gd)。正式默认值不能根据一次带诊断覆盖的运行反推。
 
 ## Cycles 自动运行时合批
 

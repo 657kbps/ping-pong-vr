@@ -1,5 +1,6 @@
 param(
-    [string]$OutputName = "PingPongVR-1.0.0-pico-release.apk",
+    [string]$OutputName = "",
+    [switch]$Diagnostics,
     [switch]$KeepOptionalLinearAtlases,
     [string]$Godot = (Join-Path $PSScriptRoot "..\.tools\godot\Godot_v4.7.2-stable_win64_console.exe"),
     [string]$JavaHome = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { "C:\Program Files\Android\Android Studio\jbr" }),
@@ -13,6 +14,8 @@ $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $root
 
+$buildMode = if ($Diagnostics) { "diagnostics" } else { "release" }
+if (-not $OutputName) { $OutputName = "PingPongVR-1.0.0-pico-$buildMode.apk" }
 if ($OutputName -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]*\.apk$') {
     throw "OutputName must be a plain APK filename, without directories."
 }
@@ -61,10 +64,10 @@ Get-Content $keystorePropsPath | ForEach-Object {
 
 $buildDir = Join-Path $root "build"
 $distDir = Join-Path $root "dist"
-$baseApk = Join-Path $buildDir "PingPongVR-base-release.apk"
-$apktoolDir = Join-Path $buildDir "apktool-pico"
-$unsignedApk = Join-Path $buildDir "PingPongVR-pico-unsigned.apk"
-$alignedApk = Join-Path $buildDir "PingPongVR-pico-aligned.apk"
+$baseApk = Join-Path $buildDir "PingPongVR-base-$buildMode.apk"
+$apktoolDir = Join-Path $buildDir "apktool-pico-$buildMode"
+$unsignedApk = Join-Path $buildDir "PingPongVR-pico-$buildMode-unsigned.apk"
+$alignedApk = Join-Path $buildDir "PingPongVR-pico-$buildMode-aligned.apk"
 $finalApk = Join-Path $distDir $OutputName
 New-Item -ItemType Directory -Force $buildDir, $distDir | Out-Null
 # Keep Godot from scanning previously decoded APK contents as project resources
@@ -83,7 +86,23 @@ $env:PATH = "$javaHome\bin;$env:PATH"
 $env:GODOT_ANDROID_KEYSTORE_RELEASE_PATH = $props["storeFile"]
 $env:GODOT_ANDROID_KEYSTORE_RELEASE_USER = $props["keyAlias"]
 $env:GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD = $props["storePassword"]
-& $godot --headless --xr-mode off --path $root --export-release "Android" $baseApk
+& $godot --headless --xr-mode off --editor --import --path $root
+if ($LASTEXITCODE -ne 0) { throw "Root import failed" }
+$symbols = Join-Path $buildDir "engine-api-symbols.json"
+& $godot --headless --xr-mode off --path $root --script res://tools/export_api_symbols.gd -- $symbols
+if ($LASTEXITCODE -ne 0) { throw "Engine API discovery failed" }
+$stageDir = Join-Path $buildDir "apk-stage-$buildMode"
+$policy = Join-Path $root "tools/apk_build_policy.py"
+& $Python $policy prepare --stage $stageDir --mode $buildMode --symbols $symbols
+if ($LASTEXITCODE -ne 0) { throw "APK staging failed" }
+if (-not $Diagnostics) {
+    $stripTool = Join-Path $AndroidNdk "toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe"
+    & $stripTool --strip-unneeded (Join-Path $stageDir "addons/pingpong_physics/bin/libpingpong_godot.android.arm64.so")
+    if ($LASTEXITCODE -ne 0) { throw "Native symbol stripping failed" }
+}
+& $godot --headless --xr-mode off --editor --import --path $stageDir
+if ($LASTEXITCODE -ne 0) { throw "Staging import failed" }
+& $godot --headless --xr-mode off --path $stageDir --export-release "Android" $baseApk
 if ($LASTEXITCODE -ne 0) { throw "Godot export failed with exit code $LASTEXITCODE" }
 
 # 2. Decode and patch the Android manifest for PICO, then add PICO's OpenXR loader.
@@ -94,19 +113,8 @@ $env:JAVA_TOOL_OPTIONS = "-Duser.home=$apktoolHome"
 & "$javaHome\bin\java.exe" -jar $apktool d -f -s -o $apktoolDir $baseApk
 if ($LASTEXITCODE -ne 0) { throw "apktool decode failed" }
 
-$manifestPath = Join-Path $apktoolDir "AndroidManifest.xml"
-$manifest = Get-Content $manifestPath -Raw
-$manifest = $manifest -replace 'android:version="\\1"', 'android:version="1"'
-$manifest = $manifest -replace 'android:version="\\0x401000"', 'android:version="4198400"'
-if ($manifest -notmatch 'pvr\.app\.type') {
-    $picoMetadata = @"
-        <meta-data android:name="pvr.app.type" android:value="vr"/>
-        <meta-data android:name="pvr.sdk.version" android:value="Godot OpenXR 4.7.2"/>
-        <meta-data android:name="pxr.sdk.version_code" android:value="5110"/>
-"@
-    $manifest = $manifest -replace '(\r?\n)(\s*)</application>', "`$1$picoMetadata`$2</application>"
-    Set-Content -Path $manifestPath -Value $manifest -Encoding UTF8 -NoNewline
-}
+& $Python $policy patch --decoded $apktoolDir --mode $buildMode
+if ($LASTEXITCODE -ne 0) { throw "APK mode policy failed" }
 
 $libDir = Join-Path $apktoolDir "lib\arm64-v8a"
 New-Item -ItemType Directory -Force $libDir | Out-Null
@@ -131,7 +139,13 @@ if (-not $KeepOptionalLinearAtlases) {
 if ($LASTEXITCODE -ne 0) { throw "apktool build failed" }
 
 # 3. Align and sign with the project's local release key.
-& (Join-Path $buildTools "zipalign.exe") -p -f 4 $unsignedApk $alignedApk
+$alignInput = $unsignedApk
+if (-not $Diagnostics) {
+    $alignInput = Join-Path $buildDir "PingPongVR-pico-release-compressed.apk"
+    & $Python $policy compress $unsignedApk $alignInput
+    if ($LASTEXITCODE -ne 0) { throw "Release compression failed" }
+}
+& (Join-Path $buildTools "zipalign.exe") -p -f 4 $alignInput $alignedApk
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 & (Join-Path $buildTools "apksigner.bat") sign --verbose --ks $props["storeFile"] --ks-pass "pass:$($props['storePassword'])" --ks-key-alias $props["keyAlias"] --out $finalApk $alignedApk
 if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }

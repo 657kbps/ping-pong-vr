@@ -546,14 +546,17 @@ func _dispatch_native_contact(event: Dictionary, by_id: Dictionary) -> void:
 			paddle.last_surface_restitution = float(response.get("normal_restitution", 0.82))
 			paddle.last_lateral_restitution = float(profile.get("lateral_restitution", 0.6773))
 			paddle.last_throw_coefficient = float(profile.get("throw_coefficient", 1.0))
-			rally_hits += 1
-			bounces_since_hit = 0
-			player_bounces_since_hit = 0
-			ai_bounces_since_hit = 0
-			last_bounce_side = 0
+			# Native impulses and diagnostics include every recontact. Scoring,
+			# bounce counters and AI recovery advance once per continuous stroke.
 			_record_native_contact("paddle_hit", event, str(profile.get("name", "balanced")).to_lower())
-			paddle.on_ball_hit(self, global_position, normal)
-			paddle_hit.emit(paddle, global_position, last_rubber_normal_speed, normal)
+			if bool(event["new_stroke"]):
+				rally_hits += 1
+				bounces_since_hit = 0
+				player_bounces_since_hit = 0
+				ai_bounces_since_hit = 0
+				last_bounce_side = 0
+				paddle.on_ball_hit(self, global_position, normal)
+				paddle_hit.emit(paddle, global_position, last_rubber_normal_speed, normal)
 	_native_prediction.clear()
 	_telemetry_segment += 1
 
@@ -563,7 +566,8 @@ func _record_native_contact(event_name: String, event: Dictionary, rubber: Strin
 		return
 	PhysicsTelemetry.record(event_name, {"velocity_in": event["incoming_velocity"], "spin_in": event["incoming_spin"],
 		"velocity_out": event["velocity"], "spin_out": event["spin"], "normal": event["normal"],
-		"paddle_velocity": event["paddle_velocity"], "rubber": rubber, "position": event["position"]})
+		"paddle_velocity": event["paddle_velocity"], "rubber": rubber, "position": event["position"],
+		"new_stroke": bool(event["new_stroke"])})
 	if event_name == "table_bounced" and bool(_native_prediction.get("valid", false)):
 		var predicted: Vector3 = _native_prediction["position"]
 		var actual: Vector3 = Vector3(event["position"]) + Vector3(event["normal"]) * GameConstants.BALL_RADIUS

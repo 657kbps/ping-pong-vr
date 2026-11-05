@@ -56,3 +56,49 @@ fn net_step_contacts_and_texture_reuse_memory() {
     TRACKING.with(|tracking| tracking.set(false));
     assert_eq!(ALLOCATIONS.with(Cell::get), 0);
 }
+
+#[test]
+fn ai_interception_and_stroke_search_allocate_nothing() {
+    use pingpong_core::{ai, PhysicsProfile, RubberProfile};
+    let profile = PhysicsProfile::default();
+    let rubber = RubberProfile::default();
+    let measured = PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v5.json")).unwrap();
+    ALLOCATIONS.with(|count| count.set(0));
+    TRACKING.with(|tracking| tracking.set(true));
+    let window = ai::intercept(
+        DVec3::new(-1.5, 1.0, 0.2), DVec3::new(6.0, 1.5, 0.0), DVec3::ZERO,
+        0, DVec3::new(1.65, 1.13, 0.12), 40.0, f64::INFINITY, 1.95, &profile,
+    );
+    let mut serve = ai::ServeSearch::new(DVec3::new(1.52, 1.08, 0.1),
+        DVec3::new(0.0, 120.0, -120.0), DVec3::new(-0.35, 0.76, -0.4));
+    while !serve.ready { serve.advance(4, &profile); }
+    let shot = ai::solve(
+        DVec3::new(1.25, 1.1, 0.1), DVec3::new(5.0, -1.0, 0.0), DVec3::ZERO,
+        DVec3::new(-0.9, 0.76, -0.4), 16.0, ai::Technique::Banana, 6, &rubber, &profile,
+    );
+    let feed = ai::solve(DVec3::new(1.25, 1.1, 0.0), DVec3::new(5.0, -1.0, 0.0), DVec3::ZERO,
+        DVec3::new(-0.82, 0.76, 0.0), 2.6, ai::Technique::Feed, 1, &rubber, &profile);
+    let styled = ai::solve_styled(DVec3::new(1.25, 1.1, 0.0), DVec3::new(5.0, -1.0, 0.0), DVec3::ZERO,
+        DVec3::new(-0.9, 0.76, -0.4), 12.0, ai::Technique::Topspin, 5,
+        ai::ShotStyle { clearance: 0.15, pace: 0.85, spin: 1.2 }, &rubber, &profile);
+    let mut recovered = [false; 2];
+    for (index, (speed, preset)) in [(2.6, "soft"), (3.8, "balanced")].into_iter().enumerate() {
+        let contact = ai::intercept(DVec3::new(-1.667271, 0.933859, 0.305586),
+            DVec3::new(3.005557, 2.328522, 0.201496),
+            DVec3::new(-20.425014, 9.501528, -144.409470), 0,
+            DVec3::new(1.65, 1.13, 0.12), speed, f64::INFINITY, 1.95, &measured).unwrap();
+        let stroke = ai::solve(contact.position, contact.velocity, contact.spin,
+            DVec3::new(-0.82, 0.76, 0.0), speed, ai::Technique::Feed, index as i32 + 1,
+            &measured.rubber_presets[preset], &measured);
+        recovered[index] = stroke.valid && stroke.velocity.length() <= speed + 1e-9;
+    }
+    let leave = ai::should_leave(DVec3::new(-1.5, 1.15, -0.84),
+        DVec3::new(4.0, 2.4, -0.1), DVec3::ZERO, 0, &measured);
+    let bounced = ai::should_leave(DVec3::new(1.5, 1.0, 0.2),
+        DVec3::new(3.0, 1.0, 0.0), DVec3::ZERO, 1, &measured);
+    TRACKING.with(|tracking| tracking.set(false));
+    assert!(leave && !bounced);
+    assert!(recovered.into_iter().all(|valid| valid));
+    assert!(window.is_some() && shot.valid && feed.valid && serve.valid && styled.valid && styled.local_evaluations <= 16);
+    assert_eq!(ALLOCATIONS.with(Cell::get), 0);
+}

@@ -187,11 +187,15 @@ def rubber_response(event, motion, profile, fraction):
     signed = dot(relative, normal)
     if signed >= -0.02: return tuple(velocity), tuple(spin)
     normal_speed = -signed
-    restitution = rubber['restitution_at_speed'] + (rubber['restitution_at_rest']-rubber['restitution_at_speed'])*math.exp(-normal_speed/profile['rubber_speed_decay'])
+    slope = rubber.get('restitution_slope_per_m_s')
+    restitution = max(0.40, min(0.95, rubber['restitution_at_rest'] + slope*normal_speed)) if slope is not None else rubber['restitution_at_speed'] + (rubber['restitution_at_rest']-rubber['restitution_at_speed'])*math.exp(-normal_speed/profile['rubber_speed_decay'])
     tangent = sub(relative, scale(normal, signed))
     delta = capped(scale(tangent, -(1+rubber['lateral_restitution'])), 2.5*rubber['friction']*(1+restitution)*normal_speed)
     outgoing = add(add(velocity, scale(normal, (1+restitution)*normal_speed)), scale(delta, 1/2.5))
     out_spin = sub(spin, scale(cross(normal, delta), 0.6/RADIUS))
+    damping = rubber.get('spin_damping')
+    if damping is not None:
+        out_spin = add(out_spin, scale(normal, dot(out_spin, normal)*(damping-1)))
     if rubber['throw_coefficient'] > 1:
         outgoing = add(outgoing, scale(normal, (rubber['throw_coefficient']-1)*length(delta)))
     def energy(v, w): return 0.5*MASS*dot(sub(v, paddle_velocity), sub(v, paddle_velocity)) + 0.5*INERTIA*dot(w, w)
@@ -250,7 +254,23 @@ def analyze(records, include_ai=False):
         samples = free_flight(data, profile) if not events else None
         free_error = length(sub(samples[-1][1], result['position'])) if samples else None
         if free_error is not None: metrics['free_flight_end_error_mm'].append(free_error*1000)
-        counts['disabled_human_paddle_ticks'] += sum(item.get('controlled_by') == 'human' and not item.get('collision_enabled', True) for item in tracking.values())
+        for pad in tracking.values():
+            role = pad.get('controlled_by')
+            if role != 'human' and not include_ai: continue
+            if pad.get('collision_enabled', True): continue
+            counts['disabled_human_paddle_ticks' if role == 'human' else 'disabled_ai_paddle_ticks'] += 1
+            pose = pad.get('physics_pose')
+            if not pose: continue
+            motion = static_motion(pose)
+            position = data['ball_before']['position']
+            # An instantaneous physical overlap proves disabled geometry was
+            # intangible; it does not reconstruct unrecorded disabled motion.
+            depth = RADIUS - min(surface(position, motion, 0, handle)[0] for handle in (False, True))
+            if depth > DEEP_OVERLAP:
+                counts['disabled_paddle_snapshot_overlap'] += 1
+                incidents.append({'source': source, 'line': line, 'physics_frame': data['physics_frame'],
+                    'paddle_id': pad['id'], 'controlled_by': role,
+                    'classification': 'disabled_paddle_snapshot_overlap', 'depth_mm': depth*1000})
         for raw_motion in data['paddle_motions']:
             motion = dict(raw_motion)
             motion['rotation'], motion['end_rotation'] = unit(motion['rotation']), unit(motion['end_rotation'])

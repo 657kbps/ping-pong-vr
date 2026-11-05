@@ -7,6 +7,12 @@ use glam::{DQuat, DVec3};
 
 pub const RADIUS: f64 = 0.02;
 pub const FIXED_DT: f64 = 0.001;
+const PHYSICAL_RELEASE_GAP: f64 = 0.002;
+// Scoring uses clear separation from the whole bat, independently of CCD.
+// A late-backswing-to-forward transition can open a ~7-12 cm gap before the
+// accelerating bat overtakes the receding ball on the same swing.
+const STROKE_RELEASE_GAP: f64 = 0.14;
+const STROKE_OVERTAKE_WINDOW: f64 = 0.14;
 const EPS: f64 = 1.0e-7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +58,9 @@ pub struct Contact {
     pub outgoing: BallState,
     pub paddle_velocity: DVec3,
     pub rubber: bool,
+    /// Separate scoring contacts only after the ball clearly leaves the stroke.
+    /// Physical recontacts still resolve after the much smaller CCD release gap.
+    pub new_stroke: bool,
 }
 #[derive(Clone, Copy)]
 pub struct Hit {
@@ -218,8 +227,10 @@ pub struct BallKernel {
     pub capture_collisions: bool,
     pub collision_diagnostics: Vec<PaddleDiagnostics>,
     episodes: std::collections::BTreeSet<u64>,
-    last_hits: std::collections::BTreeMap<u64, f64>,
-    last_paddle: u64,
+    stroke_paddle: Option<u64>,
+    last_stroke_paddle: Option<u64>,
+    last_stroke_normal: DVec3,
+    last_stroke_time: f64,
 }
 impl BallKernel {
     pub fn reset(&mut self) {
@@ -246,12 +257,9 @@ impl BallKernel {
                 .extend(paddles.iter().map(|p| PaddleDiagnostics {
                     paddle_id: p.id,
                     episode_at_start: self.episodes.contains(&p.id),
-                    cooldown_at_start: if self.last_paddle == p.id {
-                        (0.15 - (self.time - self.last_hits.get(&p.id).copied().unwrap_or(-1.0)))
-                            .max(0.0)
-                    } else {
-                        0.0
-                    },
+                    // Kept in capture schema for older log analyzers. Physical
+                    // contacts re-arm on geometric separation, never a timer.
+                    cooldown_at_start: 0.0,
                     ..PaddleDiagnostics::default()
                 }));
         }
@@ -343,30 +351,24 @@ impl BallKernel {
                 for (paddle_index, p) in paddles.iter().enumerate().filter(|(_, p)| p.enabled) {
                     let fraction = (elapsed + local) / dt;
                     let end_fraction = (elapsed + local + remaining) / dt;
-                    // Release only after a geometric 2 mm gap from both blade and grip.
-                    if self.episodes.contains(&p.id) {
+                    // A 2 mm gap rearms physical response; a clear 6 cm gap
+                    // ends the scoring stroke. A rolling/grazing follow-through
+                    // may produce several real impulses without being a double hit.
+                    if self.episodes.contains(&p.id) || self.stroke_paddle == Some(p.id) {
                         let rot = p.rotation.slerp(p.end_rotation, fraction);
                         let q = rot.conjugate()
                             * (state.position - p.origin.lerp(p.end_origin, fraction));
-                        if cylinder_distance(q - DVec3::Y * 0.165, 0.079, 0.006).0 > RADIUS + 0.002
-                            && box_distance(q - DVec3::Y * 0.04, DVec3::new(0.0155, 0.04, 0.009)).0
-                                > RADIUS + 0.002
-                        {
-                            self.episodes.remove(&p.id);
+                        let gap = cylinder_distance(q - DVec3::Y * 0.165, 0.079, 0.006).0
+                            .min(box_distance(q - DVec3::Y * 0.04, DVec3::new(0.0155, 0.04, 0.009)).0)
+                            - RADIUS;
+                        if gap > PHYSICAL_RELEASE_GAP { self.episodes.remove(&p.id); }
+                        if gap > STROKE_RELEASE_GAP && self.stroke_paddle == Some(p.id) {
+                            self.stroke_paddle = None;
                         }
                     }
                     if self.episodes.contains(&p.id) {
                         if let Some(stats) = self.collision_diagnostics.get_mut(paddle_index) {
                             stats.episode_skips += 1;
-                        }
-                        continue;
-                    }
-                    if self.last_paddle == p.id
-                        && self.time + elapsed - self.last_hits.get(&p.id).copied().unwrap_or(-1.0)
-                            < 0.15
-                    {
-                        if let Some(stats) = self.collision_diagnostics.get_mut(paddle_index) {
-                            stats.cooldown_skips += 1;
                         }
                         continue;
                     }
@@ -409,6 +411,8 @@ impl BallKernel {
                     net(before.position, state, self.time + elapsed + local + used)
                 {
                     event.time = self.time + elapsed + local + used;
+                    self.stroke_paddle = None;
+                    self.last_stroke_paddle = None;
                     events.push(event);
                 }
                 if let Some((hit, kind, p, rubber)) = best {
@@ -466,22 +470,37 @@ impl BallKernel {
                     } else {
                         kind
                     };
-                    if let Some(p) = p {
+                    let contact_time = self.time + elapsed + local + used;
+                    let new_stroke = if let Some(p) = p {
+                        let same_overtake = self.last_stroke_paddle == Some(p.id)
+                            && contact_time - self.last_stroke_time <= STROKE_OVERTAKE_WINDOW
+                            && hit.normal.dot(self.last_stroke_normal) > 0.5
+                            && incoming.velocity.dot(hit.normal) > 0.25;
+                        let starts_stroke = self.stroke_paddle != Some(p.id) && !same_overtake;
+                        self.stroke_paddle = Some(p.id);
+                        self.last_stroke_paddle = Some(p.id);
+                        if starts_stroke {
+                            self.last_stroke_time = contact_time;
+                        }
+                        self.last_stroke_normal = hit.normal;
                         self.episodes.insert(p.id);
-                        self.last_hits
-                            .insert(p.id, self.time + elapsed + local + used);
-                        self.last_paddle = p.id;
-                    }
+                        starts_stroke
+                    } else {
+                        self.stroke_paddle = None;
+                        self.last_stroke_paddle = None;
+                        false
+                    };
                     events.push(Contact {
                         kind,
                         paddle_id: p.map_or(0, |p| p.id),
                         position: hit.point,
                         normal: hit.normal,
-                        time: self.time + elapsed + local + used,
+                        time: contact_time,
                         incoming,
                         outgoing: *state,
                         paddle_velocity,
                         rubber,
+                        new_stroke,
                     });
                     let consumed = used.max(1.0e-7);
                     if kind == "floor" && state.velocity.y == 0.0 {
@@ -673,8 +692,23 @@ mod tests {
             std::slice::from_ref(&paddle),
             |_, _, _| None,
         );
-        assert!(kernel.collision_diagnostics[0].cooldown_skips > 0);
-        assert!(kernel.collision_diagnostics[0].cooldown_at_start > 0.0);
+        assert_eq!(kernel.collision_diagnostics[0].cooldown_skips, 0);
+        assert_eq!(kernel.collision_diagnostics[0].cooldown_at_start, 0.0);
+        let mut stationary = paddle.clone();
+        stationary.end_origin = stationary.origin;
+        stationary.end_rotation = stationary.rotation;
+        stationary.velocity = DVec3::ZERO;
+        stationary.angular_velocity = DVec3::ZERO;
+        state.position = origin + stationary.rotation * DVec3::new(0.0, 0.165, 0.04);
+        state.velocity = stationary.rotation * DVec3::new(0.0, 0.0, -4.0);
+        state.spin = DVec3::ZERO;
+        let recontact = kernel.step(&mut state, dt, 0.0, &PhysicsProfile::default(),
+            std::slice::from_ref(&stationary), |_, _, _| None);
+        assert!(kernel.time < 0.15);
+        assert_eq!(recontact.iter().filter(|e| e.kind == "paddle").count(), 1,
+            "a physically separated ball must hit the same paddle again without a 150 ms ghost window");
+        assert!(recontact.iter().find(|e| e.kind == "paddle").unwrap().new_stroke,
+            "geometrically separated rapid second hit must also reach scoring");
     }
 
     #[test]
@@ -702,5 +736,42 @@ mod tests {
         }
         assert!(audible <= 1);
         assert!((s.position.y - RADIUS).abs() < 0.001);
+    }
+
+    #[test]
+    fn accelerating_single_swing_overtake_stays_one_stroke() {
+        let dt = 1.0 / 180.0;
+        let p = PhysicsProfile::default();
+        let mut kernel = BallKernel::default();
+        let make_paddle = |z: f64, vz: f64| PaddleMotion {
+            id: 42,
+            origin: DVec3::new(0.0, 1.0 - 0.165, z),
+            rotation: DQuat::IDENTITY,
+            end_origin: DVec3::new(0.0, 1.0 - 0.165, z + vz * dt),
+            end_rotation: DQuat::IDENTITY,
+            velocity: DVec3::new(0.0, 0.0, vz),
+            angular_velocity: DVec3::ZERO,
+            center_of_mass: DVec3::new(0.0, 1.0, z),
+            front: RubberProfile::default(),
+            back: RubberProfile::default(),
+            enabled: true,
+        };
+        let mut s = BallState {
+            position: DVec3::new(0.0, 1.0, 0.032),
+            velocity: DVec3::new(0.0, 0.0, -2.0),
+            spin: DVec3::ZERO,
+        };
+        let first = kernel.step(&mut s, dt, 0.0, &p, &[make_paddle(0.0, -0.2)], |_, _, _| None);
+        assert_eq!(first.len(), 1);
+        assert!(first[0].new_stroke);
+        // Open > STROKE_RELEASE_GAP while ball still recedes (+Z) and paddle accelerates behind it.
+        s.position = DVec3::new(0.0, 1.0, 0.20);
+        s.velocity = DVec3::new(0.0, 0.0, 1.3);
+        let _ = kernel.step(&mut s, dt, 0.0, &p, &[make_paddle(0.0, 0.5)], |_, _, _| None);
+        s.position = DVec3::new(0.0, 1.0, 0.21);
+        s.velocity = DVec3::new(0.0, 0.0, 1.3);
+        let second = kernel.step(&mut s, dt, 0.0, &p, &[make_paddle(0.18, 6.0)], |_, _, _| None);
+        assert_eq!(second.len(), 1, "physical catch-up impulse must still occur");
+        assert!(!second[0].new_stroke, "same-swing catch-up on a receding ball must not fault double-hit");
     }
 }

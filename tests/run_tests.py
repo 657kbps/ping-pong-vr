@@ -14,6 +14,7 @@ SUITES = {
     "physics_test": ("tscn", "PHYSICS TEST RESULT"),
     "hit_lab": ("tscn", "HIT LAB RESULT"),
     "ai_test": ("tscn", "AI TEST RESULT"),
+    "ai_motion_test": ("tscn", "AI MOTION TEST RESULT"),
     "soft_net_test": ("tscn", "SOFT NET TEST RESULT"),
     "hall_environment_test": ("tscn", "HALL TEST RESULT"),
     "audio_test": ("tscn", "AUDIO TEST RESULT"),

@@ -49,7 +49,6 @@ var last_bounce_side := 0
 var _state_timer := 0.0
 var _toss_timer := 0.0
 var _rally_timer := 0.0
-var _hit_lock := 0.0
 var _pending_game_over := false
 var _paused_phase: int = Phase.WELCOME
 var _saved_status_main := ""
@@ -62,7 +61,7 @@ func setup(ball_ref, human_ref, ai_ref, hud_ref, difficulty_level: int = 2) -> v
 	human = human_ref
 	ai = ai_ref
 	hud = hud_ref
-	difficulty = clampi(difficulty_level, 1, 4)
+	difficulty = clampi(difficulty_level, 1, AIPlayer.PRESETS.size())
 	if ai != null and not ai.serve_launched.is_connected(_on_ai_serve_launched):
 		ai.serve_launched.connect(_on_ai_serve_launched)
 	if human != null:
@@ -109,7 +108,6 @@ func start_match() -> void:
 	_state_timer = WELCOME_TIME
 	_toss_timer = 0.0
 	_rally_timer = 0.0
-	_hit_lock = 0.0
 	_pending_game_over = false
 	last_hitter_side = 0
 	serve_shot = false
@@ -141,7 +139,6 @@ func start_match() -> void:
 
 
 func _process(delta: float) -> void:
-	_hit_lock = maxf(0.0, _hit_lock - delta)
 	if phase == Phase.PAUSED:
 		return
 
@@ -186,7 +183,6 @@ func _begin_serve() -> void:
 	last_bounce_side = 0
 	_toss_timer = 0.0
 	_rally_timer = 0.0
-	_hit_lock = 0.0
 	_pending_game_over = false
 
 	if server == 0:
@@ -227,6 +223,8 @@ func _on_human_serve_released(_velocity: Vector3, _spin: Vector3) -> void:
 	last_hitter_side = 0
 	bounces_since_hit = 0
 	last_bounce_side = 0
+	if hud != null and not hud._notice_persistent:
+		hud.clear_notice()
 	hud.set_status("SERVE", "Hit after the toss; it must bounce on your side first.",
 			Color(0.55, 0.9, 1.0))
 	phase_changed.emit(phase)
@@ -247,12 +245,17 @@ func _on_ai_serve_launched(origin: Vector3, velocity: Vector3, spin: Vector3) ->
 	_rally_timer = 0.0
 	phase = Phase.RALLY
 	ai.set_rally_active(true)
+	if hud != null and not hud._notice_persistent:
+		hud.clear_notice()
 	hud.set_status("RALLY", "Return after the serve bounces on your side.", Color(0.82, 0.92, 1.0))
 	phase_changed.emit(phase)
 
 
 func on_paddle_hit(paddle, contact: Vector3, _impact_speed: float, _normal: Vector3) -> void:
-	if _hit_lock > 0.0 or paddle == null:
+	# BallKernel emits scoring hits only after geometric stroke separation.
+	# A frame-time cooldown would hide real rapid double hits and cannot
+	# correctly merge a prolonged contact.
+	if paddle == null:
 		return
 	if phase != Phase.TOSS and phase != Phase.RALLY:
 		return
@@ -273,8 +276,9 @@ func on_paddle_hit(paddle, contact: Vector3, _impact_speed: float, _normal: Vect
 		bounces_since_hit = 0
 		last_bounce_side = 0
 		_rally_timer = 0.0
-		_hit_lock = 0.06
 		ai.set_rally_active(true)
+		if hud != null and not hud._notice_persistent:
+			hud.clear_notice()
 		hud.set_status("RALLY", "Serve in play - keep it on the table.", Color(0.82, 0.92, 1.0))
 		phase_changed.emit(phase)
 		return
@@ -296,7 +300,9 @@ func on_paddle_hit(paddle, contact: Vector3, _impact_speed: float, _normal: Vect
 	# A receiver must let the ball bounce on their side first. This also
 	# covers volleying a serve.
 	if last_hitter_side != 0 and last_bounce_side != hitter_side:
-		if serve_shot and serve_net_touch:
+		if serve_shot and not serve_first_own_bounce:
+			_award_point(hitter_side, "Illegal serve - it must bounce on your side first.")
+		elif serve_shot and serve_net_touch:
 			_call_let("LET - net serve.")
 		else:
 			_award_point(last_hitter_side, "Volley - let the ball bounce first.")
@@ -309,7 +315,6 @@ func on_paddle_hit(paddle, contact: Vector3, _impact_speed: float, _normal: Vect
 	bounces_since_hit = 0
 	last_bounce_side = 0
 	_rally_timer = 0.0
-	_hit_lock = 0.06
 
 
 func on_table_bounce(_position: Vector3, _speed: float, side: int) -> void:
@@ -374,6 +379,7 @@ func on_net_touch(_position: Vector3, _speed: float) -> void:
 		_retry_serve("Serve: the ball hit the net.")
 		return
 	if phase == Phase.RALLY and serve_shot:
+		# Record the serve clip silently; NetNotice only displays settled outcomes.
 		serve_net_touch = true
 
 
@@ -409,7 +415,7 @@ func _handle_ball_lost() -> void:
 	if bounces_since_hit >= 1 and last_bounce_side == -last_hitter_side:
 		_award_point(last_hitter_side, "The receiver could not return the ball.")
 	else:
-		_award_point(-last_hitter_side, "Serve hit the net." if serve_shot and serve_net_touch else "Ball out.")
+		_award_point(-last_hitter_side, "Serve failed to reach the receiver's side." if serve_shot and serve_net_touch else "Ball out.")
 
 
 func _award_point(side: int, reason: String) -> void:
@@ -432,7 +438,6 @@ func _award_point(side: int, reason: String) -> void:
 			ai_games += 1
 	phase = Phase.POINT
 	_state_timer = POINT_PAUSE
-	_hit_lock = 0.20
 	if ai != null:
 		ai.set_rally_active(false)
 	if hud != null:
@@ -459,7 +464,6 @@ func _call_let(reason: String) -> void:
 	phase = Phase.POINT
 	_state_timer = 1.85
 	_pending_game_over = false
-	_hit_lock = 0.20
 	if ai != null:
 		ai.set_rally_active(false)
 	if hud != null:
@@ -523,7 +527,7 @@ func _update_hud_score() -> void:
 
 
 func set_difficulty(level: int) -> void:
-	difficulty = clampi(level, 1, 4)
+	difficulty = clampi(level, 1, AIPlayer.PRESETS.size())
 	if ai != null:
 		ai.set_difficulty(difficulty)
 	_update_hud_score()
@@ -588,6 +592,8 @@ func _short_reason(reason: String) -> String:
 		return "二次落台"
 	if "missed the serve" in text:
 		return "接球失误"
+	if "serve failed" in text:
+		return "发球失误"
 	if "receiver" in text:
 		return "回球失误"
 	if "edge" in text:

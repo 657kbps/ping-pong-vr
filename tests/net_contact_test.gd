@@ -35,12 +35,12 @@ func _exercise() -> void:
 		var top := SoftNet.NET_BOTTOM + SoftNet.NET_HEIGHT
 		var end := Vector3(-side * 0.014, top + 0.023, 0.13)
 		var graze := net.resolve_native_ball(Vector3(side * 0.04, top + 0.023, 0.13), end, incoming, Vector3.ZERO)
-		_check(graze.touched and graze.position == end and graze.velocity == incoming,
-				label + ": deliberate 6mm scoring margin leaves 23mm-high graze flight unchanged")
+		_check(not graze.touched and graze.position == end and graze.velocity == incoming,
+				label + ": a true 3mm clearance leaves flight unchanged and emits no false touch")
 		net._build_particle_grid()
 		var miss := net.resolve_native_ball(Vector3(side * 0.04, top + 0.028, 0.13),
 				Vector3(-side * 0.014, top + 0.028, 0.13), incoming, Vector3.ZERO)
-		_check(not miss.touched, label + ": outside scoring margin is a true clear miss")
+		_check(not miss.touched, label + ": clearance above the physical tape is a true miss")
 		net.free()
 	var tape_net := _fixture()
 	var tape_height := SoftNet.NET_BOTTOM + SoftNet.NET_HEIGHT

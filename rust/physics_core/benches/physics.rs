@@ -62,12 +62,52 @@ fn physics(c: &mut Criterion) {
             )
         })
     });
+    c.bench_function("ai_intercept_stream", |b| {
+        b.iter(|| pingpong_core::ai::intercept(
+            black_box(DVec3::new(-1.5, 1.0, 0.2)), DVec3::new(6.0, 1.5, 0.0), DVec3::ZERO,
+            0, DVec3::new(1.65, 1.13, 0.12), 40.0, f64::INFINITY, 1.95, black_box(&profile)))
+    });
+    c.bench_function("ai_leave_out_ball", |b| {
+        b.iter(|| pingpong_core::ai::should_leave(
+            black_box(DVec3::new(-1.5, 1.15, -0.84)), DVec3::new(4.0, 2.4, -0.1), DVec3::ZERO,
+            0, black_box(&profile)))
+    });
+    c.bench_function("ai_block_stroke", |b| {
+        b.iter(|| pingpong_core::ai::solve(black_box(position), black_box(velocity), black_box(spin),
+            DVec3::new(-1.0, 0.76, -0.5), 16.0, pingpong_core::ai::Technique::Block, 6,
+            black_box(&rubber), black_box(&profile)))
+    });
+    c.bench_function("ai_tactical_stroke", |b| {
+        b.iter(|| pingpong_core::ai::solve(black_box(position), black_box(velocity), black_box(spin),
+            DVec3::new(-1.0, 0.76, -0.5), 16.0, pingpong_core::ai::Technique::Topspin, 6,
+            black_box(&rubber), black_box(&profile)))
+    });
+    c.bench_function("ai_feed_stroke", |b| {
+        b.iter(|| pingpong_core::ai::solve(black_box(position), DVec3::new(5.0, -1.0, 0.0), DVec3::ZERO,
+            DVec3::new(-0.82, 0.76, 0.0), 2.6, pingpong_core::ai::Technique::Feed, 1,
+            black_box(&rubber), black_box(&profile)))
+    });
+    c.bench_function("ai_lob_stroke", |b| {
+        b.iter(|| pingpong_core::ai::solve(black_box(position), black_box(velocity), black_box(spin),
+            DVec3::new(-1.0, 0.76, -0.5), 16.0, pingpong_core::ai::Technique::Lob, 6,
+            black_box(&rubber), black_box(&profile)))
+    });
+    c.bench_function("ai_serve_four_candidates", |b| {
+        b.iter_batched(|| pingpong_core::ai::ServeSearch::new(DVec3::new(1.52, 1.08, 0.1),
+            DVec3::new(0.0, 120.0, -120.0), DVec3::new(-0.35, 0.76, -0.4)),
+            |mut search| black_box(search.advance(4, black_box(&profile))), BatchSize::SmallInput)
+    });
     c.bench_function("soft_net_active_tick", |b| {
         b.iter_batched(
             SoftNet::default,
             |mut net| black_box(net.step(black_box(1.0 / 180.0))),
             BatchSize::SmallInput,
         )
+    });
+    c.bench_function("soft_net_tape_contact", |b| {
+        b.iter_batched(SoftNet::default, |mut net| black_box(net.resolve_ball(
+            DVec3::new(0.0, NET_TOP + 0.03, 0.13), DVec3::new(0.0, NET_TOP + 0.01, 0.13),
+            DVec3::new(0.0, -1.0, 0.0), DVec3::Z * 100.0, BALL_MASS)), BatchSize::SmallInput)
     });
     let mut contact_fixture = SoftNet::default();
     assert!(

@@ -70,7 +70,7 @@ pub struct Stroke {
     pub velocity: DVec3,
 }
 
-fn step(
+pub(crate) fn step(
     state: &mut Sample,
     dt: f64,
     p: &PhysicsProfile,
@@ -286,6 +286,23 @@ pub fn return_window(
     max_time: f64,
     p: &PhysicsProfile,
 ) -> Vec<Sample> {
+    let mut samples = vec![];
+    visit_return_window(position, velocity, spin, ai_bounces, max_time, p, |s| {
+        samples.push(s.clone());
+    });
+    samples
+}
+
+/// Streaming AI prediction: no sample vector or Godot dictionaries per decision.
+pub fn visit_return_window(
+    position: DVec3,
+    velocity: DVec3,
+    spin: DVec3,
+    ai_bounces: i32,
+    max_time: f64,
+    p: &PhysicsProfile,
+    mut visit: impl FnMut(&Sample),
+) {
     let mut s = Sample {
         position,
         velocity,
@@ -294,7 +311,6 @@ pub fn return_window(
     };
     let mut bounces = ai_bounces;
     let mut player_bounced = false;
-    let mut samples = vec![];
     let sample_dt = 1.0 / 60.0;
     let mut next_sample = sample_dt;
     while s.time < bounded_time(max_time) {
@@ -325,17 +341,16 @@ pub fn return_window(
                 }
             }
         }
-        if s.position.y < 0.35 || s.position.x > 2.5 || s.position.z.abs() > 1.4 {
+        if s.position.y < 0.35 || s.position.x > 2.60 || s.position.z.abs() > 1.45 {
             break;
         }
         if s.time + 1e-10 >= next_sample {
             if bounces == 1 {
-                samples.push(s.clone());
+                visit(&s);
             }
             next_sample += sample_dt;
         }
     }
-    samples
 }
 pub fn evaluate_serve(
     position: DVec3,

@@ -8,7 +8,6 @@ const ENABLE_SETTING := "physics/telemetry/enabled"
 const DIRECTORY := "user://physics_telemetry"
 # Release APK user:// is internal app storage; use the app-scoped external
 # directory for explicitly enabled wireless ADB captures.
-const ANDROID_DIRECTORY := "/sdcard/Android/data/com.miragevr.tt/files/physics_telemetry"
 const MAX_BUFFER_RECORDS := 128
 
 static var _initialized := false
@@ -68,13 +67,15 @@ static func _initialize() -> void:
 	if _initialized:
 		return
 	_initialized = true
+	if not AppBuild.diagnostics_allowed():
+		return
 	_enabled = bool(ProjectSettings.get_setting(ENABLE_SETTING, false))
 	var arguments := OS.get_cmdline_args() + OS.get_cmdline_user_args()
 	if "--physics-telemetry" in arguments:
 		_enabled = true
 	if not _enabled:
 		return
-	var directory := ANDROID_DIRECTORY if OS.has_feature("android") else DIRECTORY
+	var directory := AppBuild.android_files_dir().path_join("physics_telemetry") if OS.has_feature("android") else DIRECTORY
 	var error := DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(directory))
 	if error != OK:
 		_fail("Cannot create telemetry directory: %s" % error)

@@ -1,4 +1,5 @@
 //! Engine-independent, metre/second/radian physics in double precision.
+pub mod ai;
 pub mod ball;
 pub mod contact;
 pub mod net;

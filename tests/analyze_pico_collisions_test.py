@@ -99,6 +99,27 @@ class CollisionAnalysisTest(unittest.TestCase):
         self.assertEqual(result['counts']['grazing_or_separating_overlap'], 1)
         self.assertNotIn('ccd_miss_candidate', result['counts'])
 
+    def test_disabled_physical_geometry_is_reported_without_ccd_accusation(self):
+        profile, data = fixture()
+        data['tracking'][0]['collision_enabled'] = False
+        data['ball_before']['position'][2] = 0.02
+        data['paddle_motions'] = []
+        result = analyze(profile, data)
+        self.assertEqual(result['counts']['disabled_human_paddle_ticks'], 1)
+        self.assertEqual(result['counts']['disabled_paddle_snapshot_overlap'], 1)
+        self.assertNotIn('ccd_miss_candidate', result['counts'])
+
+    def test_measured_linear_restitution_and_normal_spin_damping(self):
+        profile, data = fixture()
+        for side in ('front', 'back'):
+            data['paddle_motions'][0][side].update(restitution_at_rest=0.9,
+                restitution_slope_per_m_s=-0.02, spin_damping=0.5)
+        event = {'normal': [0, 0, 1], 'incoming_velocity': [0, 0, -2],
+                 'incoming_spin': [0, 0, 20], 'paddle_velocity': [0, 0, 0]}
+        velocity, spin = ANALYSIS.rubber_response(event, data['paddle_motions'][0], profile, 0.5)
+        self.assertAlmostEqual(velocity[2], 1.72)
+        self.assertAlmostEqual(spin[2], 10.0)
+
     def test_normal_rubber_direction_and_restitution(self):
         profile, data = fixture()
         rubber = profile['rubber_presets']['balanced']

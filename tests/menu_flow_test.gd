@@ -11,6 +11,37 @@ func _check(condition: bool, message: String) -> void:
 		_failures += 1
 		printerr("FAIL: ", message)
 
+func _test_scoring_strokes(game) -> void:
+	var rules: MatchController = game._match
+	var ball: PingPongBall = game._ball
+	var paddle: Paddle = game._human.paddle
+	rules.phase = MatchController.Phase.RALLY
+	rules.last_hitter_side = GameConstants.SIDE_AI
+	rules.last_bounce_side = GameConstants.SIDE_PLAYER
+	rules.serve_shot = false
+	ball.global_position = Vector3(-1.5, 1.1, 0.0)
+	var hits := ball.rally_hits
+	var points := rules.ai_score
+	var event := {"kind": "paddle", "paddle_id": paddle.get_instance_id(),
+		"position": ball.global_position, "normal": Vector3.RIGHT,
+		"incoming_velocity": Vector3(-3.0, 0.0, 0.0), "incoming_spin": Vector3.ZERO,
+		"paddle_velocity": Vector3(1.0, 0.0, 0.0), "rubber": true,
+		"velocity": Vector3(4.0, 1.0, 0.0), "spin": Vector3.ZERO, "new_stroke": true}
+	var by_id := {paddle.get_instance_id(): paddle}
+	ball._dispatch_native_contact(event, by_id)
+	_check(rules.phase == MatchController.Phase.RALLY and ball.rally_hits == hits + 1,
+			"first native scoring stroke starts one legal return")
+	event["new_stroke"] = false
+	ball._dispatch_native_contact(event, by_id)
+	ball._dispatch_native_contact(event, by_id)
+	_check(rules.phase == MatchController.Phase.RALLY and rules.ai_score == points
+			and ball.rally_hits == hits + 1, "continued physical contacts do not create scoring double hits or extra rally IDs")
+	event["new_stroke"] = true
+	ball._dispatch_native_contact(event, by_id)
+	_check(rules.ai_score == points + 1 and game._hud._status_label.text == "连击",
+			"a separated second stroke loses the point without a time cooldown")
+
+
 func _ready() -> void:
 	var game = load("res://scenes/main.tscn").instantiate()
 	add_child(game)
@@ -43,13 +74,17 @@ func _ready() -> void:
 	_check(menu.intersect_ray(ray_origin, menu.global_basis.z).is_empty(), "ray pointing away cannot click menu")
 	menu._activate_button(1)
 	_check(menu.get_difficulty_level() == 3 and game._ai.get_difficulty() == ai_level, "AI arrow changes option only")
+	menu.difficulty_level = 6
+	menu._activate_button(1)
+	_check(menu.get_difficulty_level() == 1, "six difficulty options wrap forward")
 	menu._activate_button(0)
+	_check(menu.get_difficulty_level() == 6, "six difficulty options wrap backward")
 	menu._activate_button(3)
 	menu._activate_button(4)
 	_check(menu.get_games_to_win() == 3 and menu.get_hand_name() == "left", "format and hand arrows change selected options")
 	menu._activate_button(6)
 	_check(match_controller.games_to_win == 3 and human.paddle_hand == "left", "start applies format and dominant hand")
-	_check(game._ai.get_difficulty() == ai_level, "menu AI option does not modify actual difficulty")
+	_check(game._ai.get_difficulty() == 6 and match_controller.difficulty == 6 and game.difficulty == 6, "start applies selected unbeatable AI to game and match")
 	_check(not menu.visible and hud._score_label.visible and hud._match_label.visible, "start hides menu and shows wall scores")
 	_check(human.paddle.visible and game._ai.paddle.visible, "start reveals both paddles")
 	match_controller._begin_serve()
@@ -126,8 +161,18 @@ func _ready() -> void:
 	match_controller._retry_serve("Serve: the ball hit the net.")
 	_check(hud._status_label.text == "发球触网", "failed net serve shows a short Chinese reason")
 	_check(hud._status_label.modulate == Color.WHITE, "failed serve uses white text")
+	match_controller._on_human_serve_released(Vector3.UP, Vector3.ZERO)
+	_check(not hud._notice_root.visible, "starting a new toss clears transient retry notice")
 	match_controller.phase = MatchController.Phase.RALLY
 	match_controller.last_hitter_side = GameConstants.SIDE_PLAYER
+	match_controller.serve_shot = false
+	var before_net_score := Vector2i(match_controller.player_score, match_controller.ai_score)
+	match_controller.on_net_touch(Vector3(0, GameConstants.NET_TOP, 0), 1.0)
+	_check(not hud._notice_root.visible, "rally net touch stays silent while ball remains live")
+	_check(match_controller.phase == MatchController.Phase.RALLY and Vector2i(match_controller.player_score, match_controller.ai_score) == before_net_score, "net touch does not end rally or award a point")
+	match_controller.serve_shot = true
+	match_controller.on_net_touch(Vector3(0, GameConstants.NET_TOP, 0), 1.0)
+	_check(not hud._notice_root.visible and match_controller.serve_net_touch and match_controller.phase == MatchController.Phase.RALLY, "serve net touch stays silent until let or fault is settled")
 	match_controller.serve_shot = false
 	match_controller.on_table_bounce(Vector3(-0.5, GameConstants.TABLE_TOP, 0.0), 2.0, GameConstants.SIDE_PLAYER)
 	_check(hud._status_label.text == "回球失误", "own-side return uses the match term without a loss prefix")
@@ -168,13 +213,13 @@ func _ready() -> void:
 	_check(ball.global_position.is_equal_approx(frozen_position) and ball.velocity.is_equal_approx(frozen_velocity), "paused rally preserves ball position and velocity")
 	game._on_pause_requested()
 	_check(match_controller.phase == MatchController.Phase.RALLY and ball.simulation_enabled, "resume restores the same rally")
-	match_controller._hit_lock = 0.0
+	_test_scoring_strokes(game)
+	match_controller.phase = MatchController.Phase.RALLY
 	match_controller.last_hitter_side = GameConstants.SIDE_PLAYER
 	var ai_points_before := match_controller.ai_score
 	match_controller.on_paddle_hit(human.paddle, Vector3(-1.0, 1.0, 0.0), 2.0, Vector3.LEFT)
 	_check(match_controller.ai_score == ai_points_before + 1 and hud._status_label.text == "连击", "a genuine second strike still loses the point")
 	match_controller.phase = MatchController.Phase.RALLY
-	match_controller._hit_lock = 0.0
 	match_controller.last_hitter_side = GameConstants.SIDE_AI
 	match_controller.last_bounce_side = 0
 	match_controller.serve_shot = false
@@ -233,8 +278,88 @@ func _ready() -> void:
 	_check(pause_count[0] == 4, "A B X Y all request pause")
 	human._on_controller_button_pressed("primary_click", human.left_controller)
 	_check(pause_count[0] == 4, "stick click does not trigger an old shortcut")
+	_test_serve_net_results(game)
+	await _test_solid_ai_paddle(game)
 	game._sound.stop_all()
 	game.queue_free()
 	await get_tree().process_frame
 	print("MENU FLOW TEST RESULT: %d checks, %d failures" % [_checks, _failures])
 	get_tree().quit(1 if _failures else 0)
+
+
+func _test_serve_net_results(game) -> void:
+	var rules: MatchController = game._match
+	var hud: GameHUD = game._hud
+	for server_index in [0, 1]:
+		var server_side := GameConstants.SIDE_PLAYER if server_index == 0 else GameConstants.SIDE_AI
+		for scenario in range(6):
+			rules.phase = MatchController.Phase.RALLY
+			rules.server = server_index
+			rules.player_score = 0
+			rules.ai_score = 0
+			rules.last_hitter_side = server_side
+			rules.last_bounce_side = 0
+			rules.bounces_since_hit = 0
+			rules.serve_shot = true
+			rules.serve_net_touch = false
+			rules.serve_first_own_bounce = false
+			hud.clear_notice()
+			rules.on_net_touch(Vector3(0, GameConstants.NET_TOP, 0), 1.0)
+			_check(not hud._notice_root.visible and rules.serve_net_touch and rules.phase == MatchController.Phase.RALLY,
+					"serve net touch stays silent while ball remains live: server=%d case=%d" % [server_index, scenario])
+			if scenario != 2 and scenario != 4:
+				rules.on_table_bounce(Vector3(server_side * 0.6, 0.78, 0), 1.0, server_side)
+			match scenario:
+				0, 2: rules.on_table_bounce(Vector3(-server_side * 0.6, 0.78, 0), 1.0, -server_side)
+				1: rules.on_table_bounce(Vector3(server_side * 0.4, 0.78, 0), 1.0, server_side)
+				3: rules.on_floor_bounce(Vector3.ZERO, 1.0)
+				4, 5:
+					var receiver = game._ai.paddle if server_index == 0 else game._human.paddle
+					rules.on_paddle_hit(receiver, Vector3(-server_side, 1.1, 0), 1.0, Vector3.LEFT)
+			var is_let := scenario == 0 or scenario == 5
+			var expected := Vector2i.ZERO if is_let else Vector2i(0, 1) if server_index == 0 else Vector2i(1, 0)
+			_check(rules.phase == MatchController.Phase.POINT and Vector2i(rules.player_score, rules.ai_score) == expected,
+					"net serve resolves exactly once as legal LET or fault: server=%d case=%d" % [server_index, scenario])
+			var message := "发球触网" if is_let else "得分！" if server_index == 1 else "发球违例" if scenario == 2 or scenario == 4 else "发球失误"
+			_check(hud._notice_root.visible and hud._status_label.text == message, "settled net serve displays final notice: " + message)
+
+
+func _test_solid_ai_paddle(game) -> void:
+	var robot: AIPlayer = game._ai
+	var ball: PingPongBall = game._ball
+	var rules: MatchController = game._match
+	robot.set_physics_process(false)
+	robot.set_paused(false)
+	var contacts := [0]
+	ball.paddle_hit.connect(func(paddle, _p, _s, _n):
+		if paddle == robot.paddle:
+			contacts[0] += 1)
+	for scenario in range(5):
+		ball.hide_ball()
+		robot.reset_for_serve()
+		robot.paddle.visible = true
+		rules.phase = MatchController.Phase.POINT if scenario < 4 else MatchController.Phase.GAME_OVER
+		robot.set_rally_active(scenario == 1 or scenario == 2)
+		ball.launch_from(robot.paddle.get_blade_global_position() + robot.paddle.global_basis.z * 0.16,
+				-robot.paddle.global_basis.z * 4.0, Vector3.ZERO)
+		if scenario == 1:
+			robot.phase = AIPlayer.Phase.RECOVER
+			robot._recovery_until = robot._time + 1.0
+		elif scenario == 2:
+			robot._next_prediction = robot._time + 1.0
+		robot._physics_process(1.0 / 180.0)
+		_check(robot.paddle.collision_enabled, "AI bat remains solid in ready/recover/no-plan/point/end state %d" % scenario)
+		robot.paddle.freeze = true
+		robot.paddle.reset_motion()
+		# reset_motion reconciles the commanded pose; aim at that physical bat.
+		ball.launch_from(robot.paddle.get_blade_global_position() + robot.paddle.global_basis.z * 0.16,
+				-robot.paddle.global_basis.z * 4.0, Vector3.ZERO)
+		var before: int = contacts[0]
+		var score := Vector2i(rules.player_score, rules.ai_score)
+		for _frame in range(25):
+			await get_tree().physics_frame
+		_check(contacts[0] == before + 1 and ball.velocity.dot(robot.paddle.global_basis.z) > 0.0,
+				"real post-point ball bounces from AI bat in state %d" % scenario)
+		_check(Vector2i(rules.player_score, rules.ai_score) == score,
+				"post-point physical contacts do not score another point: %d" % scenario)
+	ball.hide_ball()

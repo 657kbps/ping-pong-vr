@@ -67,7 +67,8 @@ fn event_dictionary(e: &Contact) -> VarDictionary {
     "normal" =>to_godot(e.normal),"time" =>e.time,"incoming_velocity" =>to_godot(e.incoming.velocity),
     "incoming_spin" =>to_godot(e.incoming.spin),"incoming_position" =>to_godot(e.incoming.position),
     "outgoing_position" =>to_godot(e.outgoing.position),"velocity" =>to_godot(e.outgoing.velocity),
-    "spin" =>to_godot(e.outgoing.spin),"paddle_velocity" =>to_godot(e.paddle_velocity),"rubber" =>e.rubber}
+    "spin" =>to_godot(e.outgoing.spin),"paddle_velocity" =>to_godot(e.paddle_velocity),"rubber" =>e.rubber,
+    "new_stroke" =>e.new_stroke}
 }
 #[godot_api]
 impl RustBallKernel {
@@ -170,7 +171,7 @@ impl RustBallKernel {
                     state.spin=to_core(transform.basis*to_godot(r.spin));
                     let point=to_core(transform*to_godot(r.contact_position));
                     net_events.push(&dict!{"index" =>i as i64,"position" =>to_godot(point),"speed" =>r.impact_speed});
-                    return Some(Contact{kind:"net",paddle_id:0,position:point,normal:(state.position-point).normalize_or_zero(),time,incoming,outgoing:*state,paddle_velocity:DVec3::ZERO,rubber:false});
+                    return Some(Contact{kind:"net",paddle_id:0,position:point,normal:(state.position-point).normalize_or_zero(),time,incoming,outgoing:*state,paddle_velocity:DVec3::ZERO,rubber:false,new_stroke:false});
                 }
             }
             None

@@ -9,6 +9,16 @@ Windows 和 Linux 各有一个构建入口，默认都会先编译当前桌面�
 
 运行已构建应用不需要本页的 Android 工具链；原生无头测试只需要当前桌面平台的扩展。构建现有资源不需要重新执行 Blender 烘焙。
 
+默认生成正式包；Linux 加 `--diagnostics`、Windows 加 `-Diagnostics` 生成调试诊断包。两者都使用本地 release key 签名，包名不同，可以同时安装，存储互相独立：
+
+| 模式 | 标志 | Android 包名 | 默认输出 |
+| --- | --- | --- | --- |
+| 正式 | 不加标志 | `com.miragevr.tt` | `dist/PingPongVR-1.0.0-pico-release.apk` |
+| 调试诊断 | `--diagnostics` / `-Diagnostics` | `com.miragevr.debug_tt` | `dist/PingPongVR-1.0.0-pico-diagnostics.apk` |
+
+正式包自动执行私有标识符混淆、压缩 GDScript 字节码、原生符号裁剪及最高级别 ZIP 无损压缩。运行时关闭详细玩法/物理遥测和持久日志，并使用 `--quiet` 减少普通输出；警告与错误仍可通过 logcat 排查。正式 APK 的 Android `debuggable=false`，禁用 shell profiling；历史 `performance.json` 无法重新启用诊断或覆盖画质。调试包 `debuggable=true`，保留可读脚本标识符和详细日志。
+
+
 ## 1. 公共准备
 
 ### 1.1 签名材料
@@ -103,16 +113,16 @@ pwsh -File ./tools/build_pico_apk.ps1 `
     -OutputName 'PingPongVR-1.0.0-pico-release.apk'
 ```
 
-可选参数：`-KeepOptionalLinearAtlases` 保留大型线性 EXR 图集。脚本会检查必要文件，缺少原生工具链、模板、apktool、PICO loader 或签名材料时直接失败，不会静默生成回退 APK。
+可选参数：`-Diagnostics` 生成调试诊断包；`-KeepOptionalLinearAtlases` 保留大型线性 EXR 图集。脚本会检查必要文件，缺少原生工具链、模板、apktool、PICO loader 或签名材料时直接失败，不会静默生成回退 APK。
 
 ### 2.4 脚本流程
 
 1. 构建并测试 Windows x86_64 扩展，再用 NDK 编译 Android ARM64 扩展。
-2. 读取本地签名配置，使用 Godot `--export-release Android` 生成基础 APK。
+2. 读取本地签名配置，在 `build/apk-stage-release/` 或 `build/apk-stage-diagnostics/` 创建独立项目副本；写入包名、模式与日志策略，正式模式执行混淆和原生符号裁剪，再使用 Godot `--export-release Android` 生成基础 APK。
 3. 用 apktool 解码，添加 `pvr.app.type=vr`、`pvr.sdk.version=Godot OpenXR 4.7.2`、`pxr.sdk.version_code=5110`。
 4. 将 PICO loader 复制到 APK 的 `lib/arm64-v8a/libopenxr_loader.so`。
 5. 默认移除可选线性 EXR 的导入产物，保留正常运行使用的 AgX PNG 图集。
-6. 用 apktool 重打包、zipalign 对齐、apksigner 签名并验证，最后生成 SHA-256。
+6. 用 apktool 重打包，正式模式对资源和原生库执行 DEFLATE level 9 无损压缩（`resources.arsc` 保持未压缩）；设置 `extractNativeLibs=true`，由 Android 安装器提取原生库。随后 zipalign 对齐、apksigner 签名并验证，最后生成 SHA-256。
 
 中间文件写入 `build/`，最终 APK、可选 `.idsig` 和 `.sha256` 写入 `dist/`。两个目录都不提交；不要将清理 `build/` 等同于删除其中的签名密钥。
 
@@ -269,6 +279,54 @@ Linux：
 
 正式包不要启用依赖这些 EXR 的线性验证路径；包体大小以每次实际输出为准。
 
+### 5.1 实机诊断包
+
+Linux：
+
+```sh
+./tools/build_pico_apk.sh --diagnostics
+```
+
+Windows：
+
+```powershell
+pwsh -File ./tools/build_pico_apk.ps1 -Diagnostics
+```
+
+安装生成的诊断包：
+
+```sh
+adb -s DEVICE_SERIAL install -r dist/PingPongVR-1.0.0-pico-diagnostics.apk
+adb -s DEVICE_SERIAL shell am start -n com.miragevr.debug_tt/com.godot.game.GodotAppLauncher
+```
+
+包名和应用名在独立导出副本中设置，诊断参数写入生成 APK 的 `assets/_cl_`；源项目和正式导出预设保持可编辑。两种模式都使用 Godot release 引擎模板；诊断模式开启 Android 调试权限（可 `adb shell run-as com.miragevr.debug_tt`）、AI 决策日志、10 Hz 玩法快照、击球/触网/判分事件、近拍碰撞捕获和逐秒帧耗时分布。日志记录有额外开销。
+
+应用保留正常画质与实时头手追踪，忽略旧 `performance.json` 的自动演示和画质覆盖，保留原配置文件。历史性能采集脚本默认面向 `com.miragevr.tt`，不能直接作为新诊断包的配置覆盖入口；当前交互式诊断直接使用下面的独立包名与目录。
+
+日志位于 `/sdcard/Android/data/com.miragevr.debug_tt/files/`：`debug_logs/` 按启动保存详细文本，`physics_telemetry/` 按启动保存 JSONL（含帧耗时分布），`godot-diagnostic.log` 保存引擎输出与错误。测试后保持设备连接，可整目录拉回：
+
+```sh
+adb -s DEVICE_SERIAL pull /sdcard/Android/data/com.miragevr.debug_tt/files/ tests/results/device-diagnostics/
+```
+
+不要在拉取日志前清除应用数据或卸载。重新启动会为详细文本和 JSONL 建立新会话。正式包使用自身的 `com.miragevr.tt` 数据目录，关闭这些详细记录。
+
+### 5.2 正式包混淆与压缩
+
+两个入口共用 [APK 构建策略](../tools/apk_build_policy.py)。正式模式在独立副本中改写 GDScript 私有字段、内部函数等标识符，并移除注释；Godot 引擎 API 与回调、字符串反射、序列化资源和 shader 接口按需保留。Godot 原生 API 名单由 [API 导出脚本](../tools/export_api_symbols.gd) 从当前引擎收集，GDScript 以压缩二进制模式导出，源 `.gd` 文件不进入 APK。
+
+正式包对项目 Android 原生库执行 `llvm-strip --strip-unneeded`，并对 APK 中的原生库和资源使用 DEFLATE level 9。纹理格式和 XR 默认画质保持一致；压缩以安装包体积为目标，原生库在安装时解压。两种包默认都会移除可选线性 EXR 图集。
+
+`build/release-obfuscation-map.json` 保存私有标识符反向映射，供本地排查正式包问题；映射和构建副本均不会导出到 APK。两种模式使用不同默认输出名与中间目录，同一工作区仍应顺序构建以避免共享 Godot/Cargo 缓存竞争。
+
+更改混淆策略后，除常规回归外，应在混淆副本中运行同一套回归：
+
+```sh
+python3 tests/apk_build_policy_test.py
+python3 build/apk-stage-release/tests/run_tests.py --fps 72 90 120
+```
+
 ## 6. 常见问题
 
 - **缺少工具或配置**：按错误路径准备依赖，尤其确认 Godot 4.7.2 模板、Android SDK/build-tools、NDK、JDK、apktool 和 PICO loader 的架构/版本。
@@ -276,4 +334,4 @@ Linux：
 - **重复 `.so` / `Multiple ZIP entries`**：使用脚本生成的 `build/.gdignore` 和当前导出预设；如果手工在 `build/` 解码过 APK，确保 `build/.gdignore` 存在，删除 `.godot/extension_list.cfg` 中指向 `res://build/` 的旧项后重新导入。
 - **签名失败或路径找不到**：Windows 的 `storeFile=C:\...` 在 Linux 会被映射为 `build/keystore/` 下的同名文件；自定义 keystore 请改成实际 Unix 路径。密码和 keyAlias 必须与证书匹配。
 - **PICO 启动失败**：检查 `libopenxr_loader.so` 的 ARM64 架构、SDK 编码、manifest 的 `pvr.*` 元数据和设备 OpenXR runtime。
-- **性能与预期不符**：先确认设备没有残留 `performance.json` 覆盖，按[性能文档](performance.md)重新采样；请求 90 Hz 不代表稳定 90 FPS。
+- **性能与预期不符**：先确认包的模式与日志开销；正式包与交互式诊断包均忽略历史 `performance.json` 覆盖，按[性能文档](performance.md)重新采样；请求 90 Hz 不代表稳定 90 FPS。

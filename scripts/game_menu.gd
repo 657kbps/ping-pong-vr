@@ -8,7 +8,7 @@ const PLAYER_FACING_BASIS := Basis(Vector3.BACK, Vector3.UP, Vector3.LEFT)
 const PANEL_SIZE := Vector2(1.20, 1.00)
 const HIT_PLANE_Z := 0.026
 const MAX_RAY_DISTANCE := 4.5
-const DIFFICULTY_NAMES := ["简单", "普通", "专业", "大师"]
+const DIFFICULTY_NAMES := AIPlayer.DIFFICULTY_NAMES
 const MATCH_NAMES := ["一局一胜", "五局三胜", "七局四胜"]
 const MATCH_WINS := [1, 3, 4]
 const HAND_NAMES := ["left", "right"]
@@ -23,7 +23,7 @@ const UI_FONT = preload("res://assets/fonts/NotoSansCJKsc-Regular.otf")
 # an option applies it only when main handles start_requested.
 var difficulty_level: int = 2:
 	set(value):
-		difficulty_level = clampi(value, 1, 4)
+		difficulty_level = clampi(value, 1, DIFFICULTY_NAMES.size())
 		_refresh_options()
 var games_to_win: int = 1:
 	set(value):

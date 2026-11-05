@@ -54,7 +54,11 @@ A genuine fallback CCD failure was reproduced with a ball centered at `(-0.04, 0
 
 The fallback now uses the same bounded minimum refinement and first incident overlap search as the native solver, including incident-side normal selection and downward top-tape handling. Both backends now return `touched=true`, position `(-0.0215,0.84,0.13)m`, and `vx = −0.086957m/s` for that fixture. The existing impulse law is unchanged.
 
-The scoring-only margin is deliberate and remains unchanged. For example, a horizontal ball whose center crosses 23mm above the tape is within `BALL_RADIUS + 6mm` but does not physically overlap the 20mm ball radius. It reports a touch and a small net dent while preserving its flight. At 28mm above the tape it is a clear miss. A scoring signal alone therefore does not prove that a physical reflection should occur.
+The current native solver removes the old 6 mm scoring halo. A centre crossing 23 mm above the tape clears the 20 mm ball radius, preserves flight and produces no touch; the remaining 0.2 mm skin only handles contact tolerance. The historical matrices below describe the older margin and must not be used as current contact counts.
+
+Top-tape response now uses the radial incident normal and tangential friction, rather than forcing every response vertical. The tensioned top cord is supported vertically by the posts instead of using the freely moving cloth patch mass. A small deterministic crown slope resolves the perfectly symmetric ridge case towards incident travel/spin; no random launch or contact dwell timer is used. Slow, spinning and offset drops exercise departure from the tape. This remains an approximate cord model, rather than a full elastic string simulation.
+
+During live play, net touches keep the ball in play without showing a distracting HUD popup; NetNotice appears only once a settled result is reached (`发球触网` LET after an otherwise legal serve reaches the receiver's table or is obstructed after its legal first bounce, or the corresponding point/fault notice when a net serve fails or misses the server's side first). Numerical, allocation and performance regressions use the native solver exclusively; the older fallback discussion and tables above/below are investigation history.
 
 Controlled repeated-contact tests isolate normal net impacts from gravity and table interactions. They run the cloth at 180Hz, the ball at substeps no larger than 1ms, both incident sides, and speeds 0.5, 2, 7, 15, 28, and 42m/s. Every case produced a physical impulse and zero full cloth pass-throughs. Both backends produced numerically identical matrices:
 
@@ -84,13 +88,12 @@ Contact diagnostics run at the contact stage, before the next rendered texture u
 
 ## Regressions
 
-Run serially, with the rebuilt native extension:
+Run the current native regressions with a rebuilt extension:
 
 ```sh
-PINGPONG_PHYSICS=native godot --headless --xr-mode off --path . --script res://tests/net_render_test.gd -- --no-debug-log
-PINGPONG_PHYSICS=native godot --headless --xr-mode off --path . --script res://tests/net_contact_test.gd -- --no-debug-log
-PINGPONG_PHYSICS=gdscript godot --headless --xr-mode off --path . --script res://tests/net_render_test.gd -- --no-debug-log
-PINGPONG_PHYSICS=gdscript godot --headless --xr-mode off --path . --script res://tests/net_contact_test.gd -- --no-debug-log
+python3 scripts/build_native_physics.py linux --test
+python3 tests/run_tests.py --suite net_render_test --suite net_contact_test --suite menu_flow_test --fps 72 90 120
+CARGO_HOME="$PWD/.cargo-cache" cargo test --locked --manifest-path rust/Cargo.toml --workspace
 ```
 
-The revised render suite passes 38 checks in each mode; the contact suite passes 67 checks in native mode (also exercising fallback) and 33 in fallback mode, for 176 targeted checks with zero functional failures. Coverage includes source mesh immutability, preserved bounds, repeated installation, shared cache/shader identity, exact affine transform updates, the headset geometry budget, actual triangle interpolation fidelity, both kinds of cord deformation, tape deformation, texture range/alignment, and quantization. Full strict-debug regression and headset performance verification remain with the parent task.
+Coverage includes mesh fidelity, cache/shader identity, deformation/quantization, both incident sides, high-speed CCD, true clearances without false touch signals, slow/spinning top-tape drops, and silent live net touches that display NetNotice only after LET or fault settlement. Use the current logs for counts and timings. Headset performance and perceived contact quality still require device validation.

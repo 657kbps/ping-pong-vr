@@ -10,7 +10,7 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-OUTPUT_NAME="${OUTPUT_NAME:-PingPongVR-1.0.0-pico-release.apk}"
+OUTPUT_NAME="${OUTPUT_NAME:-}"
 GODOT="${GODOT:-}"
 JAVA_HOME_ARG="${JAVA_HOME:-}"
 ANDROID_SDK="${ANDROID_SDK:-${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}}"
@@ -21,6 +21,7 @@ APKTOOL_JAR="${APKTOOL_JAR:-}"
 PICO_LOADER="${PICO_LOADER:-$ROOT/.tools/pico-openxr/libopenxr_loader.so}"
 SKIP_HOST_BUILD=0
 KEEP_OPTIONAL_LINEAR_ATLASES=0
+DIAGNOSTICS=0
 
 usage() {
     cat <<'EOF'
@@ -37,6 +38,7 @@ Options:
   --apktool PATH                     apktool JAR (default: .tools/apktool/apktool.jar, then .tools/apktool.jar)
   --pico-loader PATH                 PICO libopenxr_loader.so (default: .tools/pico-openxr/libopenxr_loader.so)
   --keep-optional-linear-atlases     Keep the large cycles_*.exr-*.ctex files
+  --diagnostics                     Build com.miragevr.debug_tt with full diagnostics (default: quiet, obfuscated, compressed release)
   --skip-host-build                  Do not build/test the Linux editor GDExtension
   -h, --help                         Show this help
 
@@ -67,11 +69,16 @@ while [[ $# -gt 0 ]]; do
         --apktool) APKTOOL_JAR="${2:?missing value}"; shift 2 ;;
         --pico-loader) PICO_LOADER="${2:?missing value}"; shift 2 ;;
         --keep-optional-linear-atlases) KEEP_OPTIONAL_LINEAR_ATLASES=1; shift ;;
+        --diagnostics) DIAGNOSTICS=1; shift ;;
         --skip-host-build) SKIP_HOST_BUILD=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) die "unknown option: $1 (use --help)" ;;
     esac
 done
+
+BUILD_MODE=release
+if [[ "$DIAGNOSTICS" -eq 1 ]]; then BUILD_MODE=diagnostics; fi
+OUTPUT_NAME="${OUTPUT_NAME:-PingPongVR-1.0.0-pico-$BUILD_MODE.apk}"
 
 [[ "$OUTPUT_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.apk$ ]] \
     || die "output name must be a plain .apk filename without directories"
@@ -281,10 +288,10 @@ fi
 
 BUILD_DIR="$ROOT/build"
 DIST_DIR="$ROOT/dist"
-BASE_APK="$BUILD_DIR/PingPongVR-base-release.apk"
-APKTOOL_DIR="$BUILD_DIR/apktool-pico"
-UNSIGNED_APK="$BUILD_DIR/PingPongVR-pico-unsigned.apk"
-ALIGNED_APK="$BUILD_DIR/PingPongVR-pico-aligned.apk"
+BASE_APK="$BUILD_DIR/PingPongVR-base-$BUILD_MODE.apk"
+APKTOOL_DIR="$BUILD_DIR/apktool-pico-$BUILD_MODE"
+UNSIGNED_APK="$BUILD_DIR/PingPongVR-pico-$BUILD_MODE-unsigned.apk"
+ALIGNED_APK="$BUILD_DIR/PingPongVR-pico-$BUILD_MODE-aligned.apk"
 FINAL_APK="$DIST_DIR/$OUTPUT_NAME"
 mkdir -p "$BUILD_DIR" "$DIST_DIR"
 # These directories contain generated APK copies; a .gdignore prevents Godot
@@ -302,7 +309,14 @@ export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
 
 "$GODOT" --headless --xr-mode off --editor --import --path "$ROOT"
-"$GODOT" --headless --xr-mode off --path "$ROOT" --export-release "Android" "$BASE_APK"
+"$GODOT" --headless --xr-mode off --path "$ROOT" --script res://tools/export_api_symbols.gd -- "$BUILD_DIR/engine-api-symbols.json"
+STAGE_DIR="$BUILD_DIR/apk-stage-$BUILD_MODE"
+"$PYTHON" tools/apk_build_policy.py prepare --stage "$STAGE_DIR" --mode "$BUILD_MODE" --symbols "$BUILD_DIR/engine-api-symbols.json"
+if [[ "$DIAGNOSTICS" -eq 0 ]]; then
+    "$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$STAGE_DIR/addons/pingpong_physics/bin/libpingpong_godot.android.arm64.so"
+fi
+"$GODOT" --headless --xr-mode off --editor --import --path "$STAGE_DIR"
+"$GODOT" --headless --xr-mode off --path "$STAGE_DIR" --export-release "Android" "$BASE_APK"
 [[ -f "$BASE_APK" ]] || die "Godot did not produce the base APK"
 
 APKTOOL_HOME="$ROOT/.tools/apktool-home"
@@ -311,24 +325,7 @@ export JAVA_TOOL_OPTIONS="-Duser.home=$APKTOOL_HOME"
 rm -rf -- "$APKTOOL_DIR"
 "$JAVA_HOME/bin/java" -jar "$APKTOOL_JAR" d -f -s -o "$APKTOOL_DIR" "$BASE_APK"
 
-python3 - "$APKTOOL_DIR/AndroidManifest.xml" <<'PY'
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-text = path.read_text(encoding="utf-8")
-if "pvr.app.type" not in text:
-    metadata = '''        <meta-data android:name="pvr.app.type" android:value="vr"/>
-        <meta-data android:name="pvr.sdk.version" android:value="Godot OpenXR 4.7.2"/>
-        <meta-data android:name="pxr.sdk.version_code" android:value="5110"/>
-'''
-    marker = "    </application>"
-    if marker not in text:
-        raise SystemExit("AndroidManifest.xml is missing the application closing tag")
-    text = text.replace(marker, metadata + marker, 1)
-path.write_text(text, encoding="utf-8")
-if "pvr.app.type" not in path.read_text(encoding="utf-8"):
-    raise SystemExit("PICO metadata patch did not apply")
-PY
+"$PYTHON" tools/apk_build_policy.py patch --decoded "$APKTOOL_DIR" --mode "$BUILD_MODE"
 mkdir -p "$APKTOOL_DIR/lib/arm64-v8a"
 cp "$PICO_LOADER" "$APKTOOL_DIR/lib/arm64-v8a/libopenxr_loader.so"
 
@@ -337,7 +334,12 @@ if [[ "$KEEP_OPTIONAL_LINEAR_ATLASES" -eq 0 ]]; then
 fi
 
 "$JAVA_HOME/bin/java" -jar "$APKTOOL_JAR" b -f -o "$UNSIGNED_APK" "$APKTOOL_DIR"
-"$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+ALIGN_INPUT="$UNSIGNED_APK"
+if [[ "$DIAGNOSTICS" -eq 0 ]]; then
+    ALIGN_INPUT="$BUILD_DIR/PingPongVR-pico-release-compressed.apk"
+    "$PYTHON" tools/apk_build_policy.py compress "$UNSIGNED_APK" "$ALIGN_INPUT"
+fi
+"$BUILD_TOOLS/zipalign" -p -f 4 "$ALIGN_INPUT" "$ALIGNED_APK"
 "$BUILD_TOOLS/apksigner" sign --verbose \
     --ks "$STORE_FILE" --ks-pass "pass:$STORE_PASSWORD" \
     --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEY_PASSWORD" \

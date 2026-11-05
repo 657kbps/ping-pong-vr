@@ -58,6 +58,12 @@ fn rubber_dict(r: &RubberProfile) -> VarDictionary {
 #[class(base=RefCounted)]
 pub struct PingPongPhysics {
     pub(crate) profile: PhysicsProfile,
+    ai_sample: Option<pingpong_core::trajectory::Sample>,
+    ai_chase: Option<pingpong_core::trajectory::Sample>,
+    ai_leave: pingpong_core::ai::LeavePlan,
+    ai_stroke: pingpong_core::ai::StrokePlan,
+    ai_rubber: RubberProfile,
+    ai_serve: pingpong_core::ai::ServeSearch,
     base: Base<RefCounted>,
 }
 #[godot_api]
@@ -65,12 +71,99 @@ impl IRefCounted for PingPongPhysics {
     fn init(base: Base<RefCounted>) -> Self {
         Self {
             profile: PhysicsProfile::default(),
+            ai_sample: None,
+            ai_chase: None,
+            ai_leave: Default::default(),
+            ai_stroke: Default::default(),
+            ai_rubber: RubberProfile::default(),
+            ai_serve: Default::default(),
             base,
         }
     }
 }
 #[godot_api]
 impl PingPongPhysics {
+    // Each AI owns a kernel instance. Persistent scalar/vector results avoid
+    // allocating Arrays, Dictionaries or strings on the 180 Hz tracking path.
+    #[func]
+    fn ai_set_rubber(&mut self, rubber: VarDictionary) {
+        self.ai_rubber = rubber_from_dict(&rubber);
+    }
+    #[func]
+    fn ai_intercept(&mut self, position: Vector3, velocity: Vector3, spin: Vector3,
+        bounces: i32, current: Vector3, speed: f64, planned_x: f64, max_y: f64) -> bool {
+        let (sample, chase) = pingpong_core::ai::intercept_with_chase(to_core(position), to_core(velocity),
+            to_core(spin), bounces, to_core(current), speed, planned_x, max_y, &self.profile);
+        self.ai_sample = sample;
+        self.ai_chase = chase;
+        self.ai_leave = if self.ai_sample.is_none() {
+            pingpong_core::ai::leave_plan(to_core(position), to_core(velocity), to_core(spin), bounces, &self.profile)
+        } else {
+            Default::default()
+        };
+        self.ai_sample.is_some()
+    }
+    #[func]
+    fn ai_should_leave(&self) -> bool { self.ai_leave.leave }
+    #[func]
+    fn ai_leave_position(&self) -> Vector3 { to_godot(self.ai_leave.pass_position) }
+    #[func]
+    fn ai_leave_velocity(&self) -> Vector3 { to_godot(self.ai_leave.pass_velocity) }
+    #[func]
+    fn ai_leave_time(&self) -> f64 { self.ai_leave.pass_time }
+    #[func]
+    fn ai_has_chase(&self) -> bool { self.ai_chase.is_some() }
+    #[func]
+    fn ai_chase_contact(&self) -> Vector3 { self.ai_chase.as_ref().map(|s| to_godot(s.position)).unwrap_or(Vector3::ZERO) }
+    #[func]
+    fn ai_chase_time(&self) -> f64 { self.ai_chase.as_ref().map(|s| s.time).unwrap_or(0.0) }
+    #[func]
+    fn ai_contact(&self) -> Vector3 { self.ai_sample.as_ref().map(|s| to_godot(s.position)).unwrap_or(Vector3::ZERO) }
+    #[func]
+    fn ai_incoming(&self) -> Vector3 { self.ai_sample.as_ref().map(|s| to_godot(s.velocity)).unwrap_or(Vector3::ZERO) }
+    #[func]
+    fn ai_incoming_spin(&self) -> Vector3 { self.ai_sample.as_ref().map(|s| to_godot(s.spin)).unwrap_or(Vector3::ZERO) }
+    #[func]
+    fn ai_contact_time(&self) -> f64 { self.ai_sample.as_ref().map(|s| s.time).unwrap_or(0.0) }
+    #[func]
+    fn ai_solve(&mut self, contact: Vector3, incoming: Vector3, spin: Vector3,
+        target: Vector3, maximum: f64, technique: i32, quality: i32) -> bool {
+        self.ai_stroke = pingpong_core::ai::solve(to_core(contact), to_core(incoming), to_core(spin),
+            to_core(target), maximum, pingpong_core::ai::Technique::from_id(technique), quality,
+            &self.ai_rubber, &self.profile);
+        self.ai_stroke.valid
+    }
+    #[func]
+    fn ai_solve_styled(&mut self, contact: Vector3, incoming: Vector3, spin: Vector3,
+        target: Vector3, maximum: f64, technique: i32, quality: i32,
+        clearance: f64, pace: f64, spin_amount: f64) -> bool {
+        self.ai_stroke = pingpong_core::ai::solve_styled(to_core(contact), to_core(incoming), to_core(spin),
+            to_core(target), maximum, pingpong_core::ai::Technique::from_id(technique), quality,
+            pingpong_core::ai::ShotStyle { clearance, pace, spin: spin_amount }, &self.ai_rubber, &self.profile);
+        self.ai_stroke.valid
+    }
+    #[func]
+    fn ai_serve_begin(&mut self, origin: Vector3, spin: Vector3, target: Vector3, jitter: Vector3) {
+        self.ai_serve = pingpong_core::ai::ServeSearch::varied(to_core(origin), to_core(spin), to_core(target), to_core(jitter));
+    }
+    #[func]
+    fn ai_serve_step(&mut self) -> bool { self.ai_serve.advance(4, &self.profile) }
+    #[func]
+    fn ai_serve_valid(&self) -> bool { self.ai_serve.ready && self.ai_serve.valid }
+    #[func]
+    fn ai_serve_velocity(&self) -> Vector3 { to_godot(self.ai_serve.velocity) }
+    #[func]
+    fn ai_serve_spin(&self) -> Vector3 { to_godot(self.ai_serve.spin) }
+    #[func]
+    fn ai_front(&self) -> Vector3 { to_godot(self.ai_stroke.front) }
+    #[func]
+    fn ai_velocity(&self) -> Vector3 { to_godot(self.ai_stroke.velocity) }
+    #[func]
+    fn ai_technique(&self) -> i32 { self.ai_stroke.technique as i32 }
+    #[func]
+    fn ai_landing(&self) -> Vector3 { to_godot(self.ai_stroke.landing) }
+    #[func]
+    fn ai_outgoing_spin(&self) -> Vector3 { to_godot(self.ai_stroke.spin) }
     /// Atomic load: invalid input preserves the last valid profile.
     #[func]
     fn load_profile_json(&mut self, text: GString) -> bool {

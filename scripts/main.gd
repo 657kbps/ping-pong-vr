@@ -32,14 +32,20 @@ const ARENA_SCENE := preload("res://scenes/arena.tscn")
 func _ready() -> void:
 	var args := OS.get_cmdline_args()
 	args.append_array(OS.get_cmdline_user_args())
-	test_mode = args.has("--test-range") or args.has("--lab")
+	test_mode = AppBuild.diagnostics_allowed() and (args.has("--test-range") or args.has("--lab"))
 	var performance_path := "user://performance.json"
 	if OS.has_feature("android"):
-		performance_path = "/sdcard/Android/data/com.miragevr.tt/files/performance.json"
-	if FileAccess.file_exists(performance_path):
+		performance_path = AppBuild.android_files_dir().path_join("performance.json")
+	if AppBuild.diagnostics_allowed() and FileAccess.file_exists(performance_path):
 		var config = JSON.parse_string(FileAccess.get_file_as_string(performance_path))
 		if config is Dictionary:
 			_performance_config = config
+	# A diagnostic APK keeps live input and shipping quality settings even when
+	# an older automated performance run left overrides on the device.
+	if AppBuild.diagnostics_allowed() and args.has("--device-diagnostics"):
+		_performance_config = {"interactive": true, "fixed_view": false,
+			"physics_telemetry": true, "physics_collision_capture": true}
+		print("DEVICE_DIAGNOSTICS active; saved performance overrides ignored; live input and default XR quality")
 	# Apply opt-in capture before ball/paddle construction can initialize telemetry.
 	if _performance_config.has("physics_telemetry"):
 		ProjectSettings.set_setting(PhysicsTelemetry.ENABLE_SETTING, bool(_performance_config["physics_telemetry"]))
@@ -227,6 +233,7 @@ func _build_world() -> void:
 	_ai = AIPlayer.new()
 	_ai.name = "AIPlayer"
 	_ai.configure(_ball, difficulty)
+	_ai.opponent_paddle = _human.paddle
 	add_child(_ai)
 
 	add_child(_ball)
@@ -277,6 +284,8 @@ func _on_menu_start_requested(wins: int, hand_name: String) -> void:
 			MatchController.Phase.PAUSED, MatchController.Phase.GAME_OVER]:
 		return
 	_human.set_paddle_hand(hand_name)
+	difficulty = _menu.get_difficulty_level()
+	_match.set_difficulty(difficulty)
 	_match.set_match_format(wins)
 	_menu.hide_menu()
 	_match.start_match()
@@ -285,6 +294,10 @@ func _on_menu_start_requested(wins: int, hand_name: String) -> void:
 
 
 func _on_match_phase_changed(new_phase: int) -> void:
+	if _match != null and PhysicsTelemetry.enabled():
+		PhysicsTelemetry.record("match_phase", {"phase": MatchController.Phase.keys()[new_phase],
+			"difficulty": _match.difficulty, "player_score": _match.player_score,
+			"ai_score": _match.ai_score, "server": _match.server})
 	if _menu == null:
 		return
 	if new_phase == MatchController.Phase.PAUSED:

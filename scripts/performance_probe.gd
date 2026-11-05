@@ -31,7 +31,10 @@ func _ready() -> void:
 					bool(_config.get("net_guarded_culling", true)))
 		print("PERF_NET_RENDER ", JSON.stringify(_net.get_render_configuration()))
 	print("PERF_CONFIG ", JSON.stringify(_config), " user_dir=", OS.get_user_data_dir())
-	print("PERF_RENDER_TARGET viewport=", get_viewport().size, " xr=", _main._xr_interface.get_render_target_size())
+	var xr_size := Vector2.ZERO
+	if _main.vr_active:
+		xr_size = _main._xr_interface.get_render_target_size()
+	print("PERF_RENDER_TARGET viewport=", get_viewport().size, " xr=", xr_size)
 	for node_name in _config.get("hide_nodes", []):
 		var matches := _main.find_children(str(node_name), "Node3D", true, false)
 		for item in matches:
@@ -146,6 +149,7 @@ func _process(delta: float) -> void:
 			"primitives": Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)}
 		print("PERF ", JSON.stringify(info))
 		if PhysicsTelemetry.enabled():
+			PhysicsTelemetry.record("frame_distribution", info)
 			PhysicsTelemetry.flush()
 		_frame_ms.clear()
 		_physics_ms.clear()

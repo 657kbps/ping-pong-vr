@@ -302,7 +302,7 @@ impl SoftNet {
         {
             return result;
         }
-        let reach = BALL_RADIUS + 0.006;
+        let reach = BALL_RADIUS + 0.0002;
         if previous.y.max(current.y) + reach < NET_BOTTOM
             || previous.y.min(current.y) - reach > NET_BOTTOM + NET_HEIGHT
             || previous.z.min(current.z) > NET_WIDTH * 0.5 + reach
@@ -387,10 +387,20 @@ impl SoftNet {
         if normal.y.abs() < 0.45 && normal.x * previous_side < 0.0 {
             normal = -normal;
         }
+        let top_tape = normal.y > 0.45;
+        if top_tape && normal.x.abs() < 0.035 {
+            // A thin crowned tape is an unstable ridge. Resolve its tiny
+            // imperfection towards the incident travel/spin, not a flat shelf.
+            let travel = velocity.x + spin.z * BALL_RADIUS;
+            let side = if travel.abs() > 1e-6 { travel.signum() }
+                else if previous_side.abs() > 1e-6 { previous_side.signum() }
+                else { 1.0 };
+            normal = DVec3::new(side * 0.035, normal.y, normal.z).normalize();
+        }
         let contact_offset = -normal * BALL_RADIUS;
         let relative =
             velocity + spin.cross(contact_offset) - self.sample_velocity(point.y, point.z);
-        let mut normal_speed = relative.dot(normal);
+        let normal_speed = relative.dot(normal);
         if distance >= BALL_RADIUS - 0.0002 {
             self.deform_patch(point.y, point.z, -normal, 0.0015);
             result.touched = true;
@@ -398,32 +408,25 @@ impl SoftNet {
             result.impact_speed = (-normal_speed).max(0.15);
             return result;
         }
-        if normal_speed >= -0.02 {
+        if normal_speed >= -1e-6 {
             return result;
         }
-        let top_tape = normal.y.abs() > 0.45;
         let ball_inverse = 1.0 / mass.max(0.0001);
-        let net_inverse = 1.0 / NET_PATCH_MASS;
+        // The tensioned top cord is vertically supported by the posts. Treating
+        // it as a freely moving 18 g patch leaves the ball moving down into the
+        // separation correction on every substep, creating a stable perch.
+        let net_inverse = if top_tape { 0.0 } else { 1.0 / NET_PATCH_MASS };
         let restitution = if top_tape { 0.10 } else { 0.16 };
-        let impulse_direction = if top_tape {
-            DVec3::Y * normal.y.signum()
-        } else {
-            normal
-        };
-        if top_tape {
-            normal_speed = relative.dot(impulse_direction);
-        }
-        if normal_speed >= -0.02 {
-            return result;
-        }
+        let impulse_direction = normal;
         let impulse = impulse_direction
             * (-(1.0 + restitution) * normal_speed / (ball_inverse + net_inverse));
         result.velocity += impulse * ball_inverse;
         let tangent = relative - normal * normal_speed;
         let mut friction = DVec3::ZERO;
-        if tangent.length() > 0.0001 && impulse.length() > 0.000001 && !top_tape {
+        if tangent.length() > 0.0001 && impulse.length() > 0.000001 {
             let magnitude =
-                (tangent.length() / (ball_inverse + net_inverse)).min(0.30 * impulse.length());
+                (tangent.length() / (ball_inverse + net_inverse + if top_tape { BALL_RADIUS * BALL_RADIUS / BALL_INERTIA } else { 0.0 }))
+                    .min((if top_tape { 0.18 } else { 0.30 }) * impulse.length());
             friction = -tangent.normalize() * magnitude;
             result.velocity += friction * ball_inverse;
             result.spin += contact_offset.cross(friction) / BALL_INERTIA;
@@ -563,7 +566,8 @@ mod tests {
             BALL_MASS,
         );
         assert!(hit.touched);
-        assert_eq!(hit.velocity.x, 2.0);
+        assert!(hit.velocity.x > 0.0 && hit.velocity.x < 3.0);
+        assert!(hit.spin.length() > 0.0, "tape transfers tangential spin");
         assert!(hit.velocity.y > -1.0);
         net.reset();
         let fast = net.resolve_ball(
@@ -575,7 +579,7 @@ mod tests {
         );
         assert!(fast.touched);
         assert!(fast.position.y > top + BALL_RADIUS);
-        assert_eq!(fast.velocity.x, 2.0);
+        assert!(fast.velocity.length() < DVec3::new(2.0, -42.0, 0.0).length());
         assert!(fast.velocity.y > -3.0);
         let miss = net.resolve_ball(
             DVec3::new(-0.2, top + 0.1, 0.0),
@@ -585,6 +589,34 @@ mod tests {
             BALL_MASS,
         );
         assert!(!miss.touched);
+    }
+    #[test]
+    fn top_tape_does_not_form_a_shelf_for_slow_or_spinning_balls() {
+        let top = NET_BOTTOM + NET_HEIGHT;
+        for x in [-0.012, -0.003, 0.0, 0.003, 0.012] {
+            for vx in [-0.3, 0.0, 0.3] {
+                for spin_z in [-100.0, 0.0, 100.0] {
+                    let mut net = SoftNet::default();
+                    let mut pos = DVec3::new(x, top + 0.025, 0.13);
+                    let mut vel = DVec3::new(vx, -0.1, 0.0);
+                    let mut spin = DVec3::Z * spin_z;
+                    let mut first_touch = None;
+                    for tick in 0..600 {
+                        vel.y -= 9.80665 * 0.001;
+                        let hit = net.resolve_ball(pos, pos + vel * 0.001, vel, spin, BALL_MASS);
+                        if hit.touched && first_touch.is_none() { first_touch = Some(tick); }
+                        pos = hit.position; vel = hit.velocity; spin = hit.spin;
+                        if tick % 6 == 0 { net.step(0.006); }
+                        assert!(pos.is_finite() && vel.is_finite() && spin.is_finite());
+                    }
+                    if x == 0.0 && vx == 0.0 {
+                        assert!(first_touch.is_some_and(|t| t < 35), "late first touch");
+                    }
+                    assert!(pos.y < top - 0.03 || pos.x.abs() > 0.06,
+                        "perch: x={x} vx={vx} spin={spin_z}, end={pos:?}");
+                }
+            }
+        }
     }
     #[test]
     fn settles_and_texture_has_correct_layout() {

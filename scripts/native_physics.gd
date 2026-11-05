@@ -9,6 +9,8 @@ static var _attempted := false
 static var _kernel: Variant = null
 static var _profile: Dictionary = {}
 static var _profile_text := ""
+# Consumers with persistent native planners reload only after an explicit change.
+static var profile_revision := 0
 
 
 static func available() -> bool:
@@ -79,6 +81,7 @@ static func load_profile(path: String) -> bool:
 		return false
 	_profile = candidate
 	_profile_text = text
+	profile_revision += 1
 	return true
 
 

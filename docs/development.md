@@ -36,11 +36,11 @@ $godot = 'godot'
 
 ## 日志与问题复现
 
-Debug 构建或 `--debug-log` 开启遥测，输出到项目根目录的 `debug_session.log`；写入失败时回退到 Godot `user://`。使用 `--no-debug-log` 可关闭。测试入口默认关闭玩家日志。
+桌面 Debug 构建或 `--debug-log` 开启遥测；Android 仅诊断包允许详细遥测，正式包关闭该功能。桌面输出到项目根目录的 `debug_session.log`，写入失败时回退到 Godot `user://`；Android 按启动保存到应用专属外部目录的 `debug_logs/`，便于 ADB 拉取。使用 `--no-debug-log` 可关闭。测试入口默认关闭玩家日志。默认开启玩法、碰撞和帧耗时记录的实机诊断 APK 构建与回收命令见 [APK 诊断包](apk-build.md#51-实机诊断包)。
 
-核心事件包含 `PADDLE_HIT`、`HIT_RESPONSE`、`RACKET_MOTION`、`NEAR_MISS`、`MISS_POSE` 和 `AI_DECISION`。周期观测为 10 Hz，不能单独还原毫秒级触球时序。
+核心事件包含 `PADDLE_HIT`、`HIT_RESPONSE`、`RACKET_MOTION`、`NEAR_MISS`、`MISS_POSE` 和 `AI_DECISION`。难度变化写入 AI 决策及 JSONL `ai_difficulty`；比赛阶段变化写入 JSONL `match_phase`，同时保留难度、比分与发球方，便于区分喂球策略和死球期碰撞。周期观测为 10 Hz，不能单独还原毫秒级触球时序；使用[近拍捕获与独立分析](pico-collision-capture.md)核对实体碰撞、禁用的球拍和显示姿态差异。
 
-报告问题时记录引擎版本、平台、头显 / runtime、复现步骤、当前质量设置及相关日志。设备侧遗留的 `performance.json` 可覆盖正式质量参数，复测前应确认其状态。
+报告问题时记录引擎版本、平台、头显 / runtime、复现步骤、当前质量设置及相关日志。当前正式 APK 与交互式诊断 APK 均忽略遗留 `performance.json`；旧包和桌面配置仍可能覆盖质量参数，复测前应确认构建模式。
 
 ## 版本管理
 

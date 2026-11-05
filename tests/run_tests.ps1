@@ -23,6 +23,7 @@ $suites = @(
     @{ Scene = "physics_test"; Result = "PHYSICS TEST RESULT" },
     @{ Scene = "hit_lab"; Result = "HIT LAB RESULT" },
     @{ Scene = "ai_test"; Result = "AI TEST RESULT" },
+    @{ Scene = "ai_motion_test"; Result = "AI MOTION TEST RESULT" },
     @{ Scene = "soft_net_test"; Result = "SOFT NET TEST RESULT" },
     @{ Scene = "hall_environment_test"; Result = "HALL TEST RESULT" },
     @{ Scene = "audio_test"; Result = "AUDIO TEST RESULT" },
