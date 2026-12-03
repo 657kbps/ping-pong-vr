@@ -145,7 +145,7 @@ UV 处理规则：
    - `Net_*`：layer 2，保留 SoftNet 的顶点变形材质
    - 玻璃：按名称应用透明材质
    - `Hall_Light_Linear_Fixture`：单独应用灯具材质
-   - `Tabletop_Play_Surface`：在 PNG 路径下叠加 `table_sheen = 0.45` 的掠射高光补偿
+   - `Tabletop_Play_Surface`：在 PNG 路径下按源材质拆成两个 surface override；蓝色壳体使用与 AgX 图集匹配的 display-referred 纯色底加 `table_sheen = 0.15` 的掠射高光补偿（shader 内按 `grazing^4` 衰减，仅桌沿近距离出现），白线 surface（GLB 中的独立 `Tabletop_Lines_Texture` 材质槽）复用同一底色，由 shader 按 UV/物理尺寸程序化绘制白线，不采样纹理、不增加几何厚度
 
 `cycles_room.gdshader`（EXR 路径）：
 
@@ -164,7 +164,8 @@ void fragment() {
 
 - `source_color` 采样 AgX 图集；
 - 仍然 `unshaded`；
-- `table_sheen` 只对球台表面增加轻微的掠射高光，不参与其他静态表面。
+- `table_sheen` 只对球台表面增加轻微的掠射高光，不参与其他静态表面；
+- 台面蓝色顶面与侧壳使用与 AgX 图集匹配的 display-referred 纯色（不是直接使用 GLB 的线性 baseColor，否则显示会偏暗），避免极薄的侧边 UV 岛在 2048 图集里被过滤成灰黑；该颜色必须用 `Color` + shader 的 `source_color` 传入，不能传 `Vector3`：PICO 使用的 Compatibility 渲染器在显示空间合成，绕过着色器颜色管理会把颜色输出成近黑，而桌面 Mobile 渲染器则按线性空间处理。GLB 中 `Tabletop_Lines_Texture` 是独立的顶面 primitive，运行时用同一底色并由 shader 按 UV 和桌面物理尺寸程序化绘制 ITTF 规定的 20 mm 边框与 3 mm 中线，不依赖纹理 mipmap，不使用额外几何厚度；中线严格按物理宽度投影，不用屏幕空间最小值扩张，否则远处桌面变窄时白线会反而变粗。该路径不采样顶面图集，因此顶面亮度由 `TABLETOP_SURFACE_COLOR` 决定；修改图集或颜色时应在头显上对照检查。
 
 两个 shader 的默认实体路径均为 `cull_back`。材质入口用 [`static_mesh_culling.gd`](../scripts/static_mesh_culling.gd) 检查完整网格：跨 surface 焊接位置、检查边的闭合和方向一致性，并逐连通分量验证 Godot 顺时针绕序下的朝外体积。不能证明安全的网格共享 `cull_disabled` 变体，不会直接强制剔除。当前大厅混合网格、部分细小五金和夹具保持双面；玻璃及绕序朝内的线性灯具也保持其独立双面材质。
 
@@ -229,7 +230,7 @@ background_color = Color(1, 0.96414083, 0.93293536)
 | 节点 | 类型 | 位置 | 面积 | 颜色 | 能量 | Range |
 | --- | --- | --- | --- | --- | ---: | ---: |
 | `WindowDaylight` | `AreaLight3D` | `(0, 2.0, -6.25)` | `6 × 2 m` | `(0.94, 0.97, 1.0)` 冷白 | 4.0 | 18 m |
-| `LinearFixture` | `AreaLight3D` | `(0, 2.8877, 4.90)` | `3.5 × 0.5 m` | `(1.0, 0.94, 0.85)` 暖白 | 1.2 | 8 m |
+| `LinearFixture` | `AreaLight3D` | `(0, 2.8877, 4.90)` | `3.5 × 0.5 m` | `(1.0, 1.0, 1.0)` 白色 | 1.2 | 8 m |
 
 两盏灯的共同设置：
 
@@ -270,7 +271,7 @@ background_color = Color(1, 0.96414083, 0.93293536)
 
 `Hall_Light_Linear_Fixture` 是新增的发光灯具网格。它在共享图集中的 UV 岛落在空白区域，直接采样会显示为黑色，因此 `cycles_room_material.gd` 对它单独生成两套 unshaded 材质：
 
-- `Hall_LightFixture_Diffuser`：暖白 `Color(0.98, 0.95, 0.88)`；
+- `Hall_LightFixture_Diffuser`：纯白 `Color(1.0, 1.0, 1.0)`；
 - `Frame_Anthracite`：深色 `Color(0.02, 0.024, 0.03)`。
 
 这不会改变其他静态表面的图集绑定。
@@ -359,6 +360,7 @@ Godot 导入：
 6. **旧 LightmapGI 管线已移除。** `hall_model.gd` / `table_model.gd` 只接受 Cycles 图集；缺少图集时会报错，不再回退到旧 GI。
 7. **AreaLight3D 阴影关闭是有意的。** 静态表面为 unshaded，打开 shadow map 不会让静态地面/桌面显示实时阴影，只会增加开销；动态物体的接触阴影由 `ball.gd` / `paddle.gd` 单独处理。
 8. **AreaLight3D 在 Mobile/Compatibility 渲染器下支持有限。** 当前两盏灯均关闭实时 shadow，避免 PCSS/阴影贴图成本；若未来要启用，先在目标头显上验证帧率与边缘质量。
+9. **台面纯色和 sheen 必须跨渲染器一致。** `TABLETOP_SURFACE_COLOR` 保持 `Color` 并通过 shader 的 `source_color` 传入；修改 `cycles_room_display.gdshader` 中的 sheen 时同时验证 Mobile（桌面编辑器）和 Compatibility（PICO）截图，避免一边偏亮、一边偏黑。
 
 ## 10. 相关文件索引
 

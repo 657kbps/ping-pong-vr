@@ -9,6 +9,6 @@ script = ExtResource("1_main")
 [node name="Arena" parent="." unique_id=971823105 instance=ExtResource("2_arena")]
 
 [node name="EditorPreviewCamera" type="Camera3D" parent="." unique_id=226240607]
-transform = Transform3D(-0.70710677, 0.16888012, -0.68664366, 0, 0.97106075, 0.23883256, 0.70710677, 0.16888012, -0.68664366, -4.6, 2.6, -4.6)
+transform = Transform3D(-0.3173111, 0.38295826, -0.8675579, 0, 0.91483516, 0.40382746, 0.9483215, 0.12813894, -0.29028735, -1.8064691, 0.8774746, -0.6932992)
 fov = 70.0
 far = 60.0

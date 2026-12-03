@@ -19,6 +19,10 @@ static func build(root: Node3D) -> void:
 	_build_lighting(_section(root, "Lighting"))
 
 
+static func build_table_only(root: Node3D) -> void:
+	_build_table(_section(root, "Table"))
+
+
 static func _section(root: Node3D, section_name: String) -> Node3D:
 	var section := Node3D.new()
 	section.name = section_name
@@ -181,7 +185,7 @@ static func _build_lighting(root: Node3D) -> void:
 	var linear_light := AreaLight3D.new()
 	linear_light.name = "LinearFixture"
 	linear_light.position = Vector3(0.0, 2.8877, 4.90)
-	linear_light.light_color = Color(1.0, 0.94, 0.85)
+	linear_light.light_color = Color(1.0, 1.0, 1.0)
 	linear_light.light_energy = 1.2
 	linear_light.light_specular = 0.10
 	linear_light.area_size = Vector2(3.5, 0.5)

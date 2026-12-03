@@ -39,7 +39,8 @@ Compatibility 默认不启用 Vulkan VRS；固定 FFR 通过 runtime 路径设�
 - 读取导入网格的 LOD 索引，按变换尺度调整误差阈值，并向上归并阈值。保持原有简化三角形，避免合批后丢失距离简化能力。
 - 所有替代网格完成后才隐藏原节点；不删除原层级，不移动碰撞体。再次调用返回已保存的报告，不重复生成批次。
 - 玻璃及六个动态网部件不合批：`Net_Vertical_Cords`、`Net_Horizontal_Cords`、`Net_Bottom_Band`、`Net_Top_Tape`、`Net_Side_Binding_Far`、`Net_Side_Binding_Near`。网柱、夹具等固定部件可以按实际材质进入合批。
-- `Tabletop_Play_Surface` 在显示图集路径保留独立 `table_sheen = 0.35` 材质；普通静态表面使用无 sheen 计算的[基础显示 shader](../assets/shaders/cycles_room_display_base.gdshader)，不能用共享的普通静态材质替代台面材质。
+- `Tabletop_Play_Surface` 在显示图集路径保留独立 `table_sheen = 0.15` 材质；普通静态表面使用无 sheen 计算的[基础显示 shader](../assets/shaders/cycles_room_display_base.gdshader)，不能用共享的普通静态材质替代台面材质。
+- 台面白线是 `Tabletop_Play_Surface` 的独立 `Tabletop_Lines_Texture` 材质槽（primitive），GLB 不携带可用纹理；显示路径的[台面 shader](../assets/shaders/cycles_room_display.gdshader)按 UV 与桌面物理尺寸程序化绘制白色边框和中线，不依赖纹理 mipmap，因此在远近视角都保持清晰。
 - 有子节点的网格保持原绘制，避免隐藏父网格时连带隐藏独立子节点；带 overlay、skin、blend shape、独立可见距离、非默认 LOD bias、未知 shader，或不支持的透明/法线贴图/next pass 材质时也保留原网格。Cycles 材质缺少完整 UV2、网格缺少法线或不是三角形时同样跳过。
 
 门目前是静止环境的一部分。将来添加门动画时，需要把会动的门叶及附属件排除，或按运动根节点分别合批；保留铰链节点本身并不会让隐藏的原门叶驱动静态批次。
@@ -62,7 +63,7 @@ Compatibility 默认不启用 Vulkan VRS；固定 FFR 通过 runtime 路径设�
 | --- | --- |
 | `Hall_Static_Lightmapped` | 大厅含跨材质连接、窗框微小退化面和混合拓扑。室内主要面朝向正常，也不能据此手动强制整个网格剔除；交给保守分类回退 |
 | 两扇 `Door_*_ContinuousLeaf` | 当前是约 46 mm 厚的封闭实体，可由分类器放行；检查门内、门外和边缘 |
-| 桌面、腿、围框、底框、边带及白线 | 当前主体为实体；白线虽然很薄，仍有约 0.4 mm 厚度。以分类结果为准，不能仅按名称认定薄片 |
+| 桌面、腿、围框、底框、边带及白线 | 当前主体为实体；白线是 `Tabletop_Play_Surface` 的独立 `Tabletop_Lines_Texture` 材质槽，不单独构成有厚度的几何，运行时由 shader 程序化绘制。以分类结果为准，不能仅按名称认定薄片 |
 | 闭门器螺纹、铭牌及部分 `NetClamp_*` | 微小或非流形细节需要保守处理；模型更新后重新分类，不维护脱离几何的永久白名单 |
 | `Hall_Light_Linear_Fixture` | 只读 GLB 检查发现两个封闭组件整体绕序朝内。现有特殊材质明确保持双面，并直接重建灯具颜色，不能随普通 shader 一起改为剔除 |
 | 窗玻璃与门视窗玻璃 | 维持独立 unshaded、透明、双面材质，保留动态层 |

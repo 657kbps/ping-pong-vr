@@ -50,6 +50,16 @@ func _has_full_uv2(mesh: Mesh) -> bool:
 	return true
 
 
+func _cycles_surface_material(mesh: MeshInstance3D) -> ShaderMaterial:
+	if mesh.material_override is ShaderMaterial:
+		return mesh.material_override as ShaderMaterial
+	for surface in range(mesh.mesh.get_surface_count()):
+		var material := mesh.get_surface_override_material(surface) as ShaderMaterial
+		if material != null and material.shader != null:
+			return material
+	return null
+
+
 func _test_cycles_room() -> void:
 	var arena := ARENA.instantiate() as Node3D
 	add_child(arena)
@@ -78,12 +88,16 @@ func _test_cycles_room() -> void:
 		_check(linear_fixture.mesh.get_surface_count() == 2,
 				"linear light fixture keeps its frame and diffuser surfaces")
 		var fixture_materials_ok := true
+		var diffuser_is_white := false
 		for surface in range(linear_fixture.mesh.get_surface_count()):
 			var fixture_material := linear_fixture.get_surface_override_material(surface) as StandardMaterial3D
 			if fixture_material == null \
 					or fixture_material.shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED:
 				fixture_materials_ok = false
+			elif fixture_material.resource_name == "Cycles_LinearFixture_Diffuser":
+				diffuser_is_white = fixture_material.albedo_color.is_equal_approx(Color(1.0, 1.0, 1.0))
 		_check(fixture_materials_ok, "linear light fixture uses unshaded authored materials")
+		_check(diffuser_is_white, "linear light fixture diffuser is neutral white")
 	_check(table.find_child("Tabletop_Play_Surface", true, false) != null,
 			"Cycles table retains its playing surface")
 	var window_glass := hall.find_child("Hall_Window_Glass_LightmapReady", true, false) as MeshInstance3D
@@ -160,6 +174,9 @@ func _test_cycles_room() -> void:
 		var light := arena.get_node_or_null("Lighting/" + light_name) as Light3D
 		_check(light is AreaLight3D and light.light_cull_mask == 2 and light.light_energy > 0.0,
 				"%s remains an enabled area light for live layer 2" % light_name)
+	var linear_light := arena.get_node_or_null("Lighting/LinearFixture") as AreaLight3D
+	_check(linear_light != null and linear_light.light_color.is_equal_approx(Color(1.0, 1.0, 1.0)),
+			"linear fixture live light is neutral white")
 	for removed_name in ["CeilingFill", "TableSpot", "PlayerFill", "RoomFill"]:
 		_check(arena.get_node_or_null("Lighting/" + removed_name) == null,
 				"%s was removed from the live rig" % removed_name)
@@ -186,7 +203,7 @@ func _check_cycles_surfaces(wrapper: Node3D, atlas_name: String, min_resolution:
 			failures.append("%s lacks complete UV2" % mesh.name)
 		if mesh.gi_mode != GeometryInstance3D.GI_MODE_DISABLED or mesh.layers != 1:
 			failures.append("%s must be GI-disabled on layer 1" % mesh.name)
-		var material := mesh.material_override as ShaderMaterial
+		var material := _cycles_surface_material(mesh)
 		if material == null or material.shader == null:
 			failures.append("%s lacks the Cycles shader" % mesh.name)
 			continue

@@ -15,6 +15,18 @@ func _check(ok: bool, label: String) -> void:
 		failures += 1
 		printerr("FAIL: ", label)
 
+
+func _tabletop_material(top: MeshInstance3D) -> ShaderMaterial:
+	if top == null:
+		return null
+	if top.material_override is ShaderMaterial:
+		return top.material_override as ShaderMaterial
+	for surface in range(top.mesh.get_surface_count()):
+		var material := top.get_surface_override_material(surface) as ShaderMaterial
+		if material != null and material.get_shader_parameter("table_sheen") != null:
+			return material
+	return null
+
 func _run() -> void:
 	_test_culling()
 	_test_mirrored_and_fallback()
@@ -28,14 +40,24 @@ func _run() -> void:
 	for mesh: MeshInstance3D in arena.find_children("*", "MeshInstance3D", true, false):
 		if str(mesh.name) in BATCH.DYNAMIC_NET or str(mesh.name).contains("Glass"):
 			protected[mesh] = [mesh.visible, mesh.material_override, mesh.mesh]
-		if mesh.material_override is ShaderMaterial and MATERIALS.is_baked_material(mesh.material_override):
-			if "cull_back" in mesh.material_override.shader.code:
-				cull_count += 1
-			else:
-				double_count += 1
+		# The tabletop now uses one material override per surface; count every
+		# active material so it stays covered by the conservative-culling check.
+		var active_materials: Array[Material] = []
+		if mesh.material_override != null:
+			active_materials.append(mesh.material_override)
+		else:
+			for surface in range(mesh.mesh.get_surface_count()):
+				active_materials.append(mesh.get_active_material(surface))
+		for active_material in active_materials:
+			if active_material is ShaderMaterial and MATERIALS.is_baked_material(active_material):
+				if "cull_back" in active_material.shader.code:
+					cull_count += 1
+				else:
+					double_count += 1
 		if str(mesh.name) == "Tabletop_Play_Surface":
-			sheen = mesh.material_override
-			sheen_strength = float(sheen.get_shader_parameter("table_sheen"))
+			sheen = _tabletop_material(mesh)
+			if sheen != null:
+				sheen_strength = float(sheen.get_shader_parameter("table_sheen"))
 	for side in ["Near", "Far"]:
 		for hardware_name in ["Net_Post_%s" % side, "NetClamp_%s_Body" % side]:
 			var hardware := arena.find_child(hardware_name, true, false) as MeshInstance3D
@@ -50,13 +72,14 @@ func _run() -> void:
 	var build_ms := (Time.get_ticks_usec() - started) / 1000.0
 	var after := _geometry(arena)
 	_check(before == after, "world triangle positions and atlas UV2 preserved for every material")
-	_check(report.door.source_meshes == 150 and report.door.source_surfaces == 172, "all current opaque door parts batched")
-	_check(report.table.source_meshes == 63 and report.table.source_surfaces == 63, "all fixed table parts batched")
+	_check(report.door.source_meshes == 126 and report.door.source_surfaces == 150, "all current opaque door parts batched")
+	_check(report.table.source_meshes == 30 and report.table.source_surfaces == 32, "all fixed table parts batched")
 	_check(report.door.batches < 8, "shared Cycles door materials reduce below old eight batches")
-	_check(report.table.batches <= 7, "table batching at least retains old draw reduction")
+	_check(report.table.batches == 6, "table batching keeps its six material batches")
 	_check(cull_count > 100 and double_count > 0, "safe solids use culling while uncertain topology retains two sides")
 	_check(sheen != null and sheen_strength > 0.0
 			and is_equal_approx(float(sheen.get_shader_parameter("table_sheen")), sheen_strength), "table grazing sheen retained")
+	_check(sheen != null and "cull_back" in sheen.shader.code, "tabletop shell still uses conservative back-face culling")
 	var sheen_retained := false
 	for mesh: MeshInstance3D in arena.find_children("*", "MeshInstance3D", true, false):
 		if mesh.is_visible_in_tree() and mesh.get_active_material(0) == sheen:

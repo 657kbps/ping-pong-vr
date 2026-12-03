@@ -16,6 +16,28 @@ func _check(condition: bool, message: String) -> void:
 		failures += 1
 		printerr("FAIL: ", message)
 
+
+func _tabletop_material(top: MeshInstance3D) -> ShaderMaterial:
+	if top == null:
+		return null
+	if top.material_override is ShaderMaterial:
+		return top.material_override as ShaderMaterial
+	for surface in range(top.mesh.get_surface_count()):
+		var material := top.get_surface_override_material(surface) as ShaderMaterial
+		if material != null and material.get_shader_parameter("table_sheen") != null:
+			return material
+	return null
+
+
+func _tabletop_line_material(top: MeshInstance3D) -> ShaderMaterial:
+	if top == null:
+		return null
+	for surface in range(top.mesh.get_surface_count()):
+		var material := top.get_surface_override_material(surface) as ShaderMaterial
+		if material != null and bool(material.get_shader_parameter("tabletop_lines")):
+			return material
+	return null
+
 func _run() -> void:
 	var saved := ARENA.instantiate() as Node3D
 	root.add_child(saved)
@@ -26,17 +48,30 @@ func _run() -> void:
 	var table_materials: Array[ShaderMaterial] = []
 	for arena in [saved, generated]:
 		var top := arena.find_child("Tabletop_Play_Surface", true, false) as MeshInstance3D
-		var material := top.material_override as ShaderMaterial if top != null else null
+		var material := _tabletop_material(top)
 		_check(material != null, "Saved and generated tables apply the local Cycles material")
 		if material == null:
 			continue
 		table_materials.append(material)
 		_check(material.get_shader_parameter("radiance_atlas") is Texture2D,
-				"Tabletop retains its baked radiance atlas")
-		_check(is_equal_approx(float(material.get_shader_parameter("table_sheen")), 0.35),
-				"Tabletop retains the authored 0.35 grazing reflection")
+				"Tabletop keeps the shared display-shader atlas uniform")
+		_check(bool(material.get_shader_parameter("use_surface_color")),
+				"Tabletop shell uses the display-referred solid colour instead of filtered atlas edges")
+		_check(is_equal_approx(float(material.get_shader_parameter("table_sheen")), ROOM_MATERIAL.TABLETOP_SHEEN),
+				"Tabletop retains the authored subtle grazing reflection")
 		_check(material.shader.code.replace("cull_disabled", "cull_back") == ROOM_MATERIAL.DISPLAY_SHADER.code,
 				"Tabletop keeps its sheen shader with the selected face culling")
+		var line_material := _tabletop_line_material(top)
+		_check(line_material != null and bool(line_material.get_shader_parameter("tabletop_lines")),
+				"Tabletop white lines use procedural UV coverage")
+		_check(line_material != null and bool(line_material.get_shader_parameter("use_surface_color"))
+				and (line_material.get_shader_parameter("surface_color") as Color).is_equal_approx(
+					material.get_shader_parameter("surface_color") as Color),
+				"Tabletop line surface shares the display-referred shell colour")
+		_check(line_material != null
+				and is_equal_approx(float(line_material.get_shader_parameter("tabletop_border_width")), 0.020)
+				and is_equal_approx(float(line_material.get_shader_parameter("tabletop_center_width")), 0.003),
+				"Tabletop white lines use the ITTF 20 mm border and 3 mm centre widths")
 		var hall := arena.find_child("Hall_Static_Lightmapped", true, false) as MeshInstance3D
 		var hall_material := hall.material_override as ShaderMaterial if hall != null else null
 		var hall_sheen: Variant = hall_material.get_shader_parameter("table_sheen") if hall_material != null else null

@@ -1,5 +1,5 @@
 """Bake the current Blender room in an isolated copy, preserving the open source.
-Run: blender --background .tools/cycles-match/source.blend --python tools/bake_cycles_room.py
+Run: blender --background .tools/cycles-match/source-new.blend --python tools/bake_cycles_room.py
 """
 import bpy, json, math, time
 from pathlib import Path
@@ -9,11 +9,35 @@ OUT.mkdir(parents=True, exist_ok=True)
 ASSETS=BASE/'assets/lightmaps'
 ASSETS.mkdir(parents=True,exist_ok=True)
 s=bpy.context.scene
+# Use OptiX/CUDA when available; Linux packages built without GPU support and
+# headless workstations fall back to CPU with identical bake settings.
 prefs=bpy.context.preferences.addons['cycles'].preferences
-prefs.compute_device_type='OPTIX'
-prefs.get_devices()
-for d in prefs.devices: d.use=d.type=='OPTIX'
-s.cycles.device='GPU'
+gpu_type=None
+for candidate in ('OPTIX','CUDA'):
+    try:
+        prefs.compute_device_type=candidate
+    except TypeError:
+        continue
+    prefs.get_devices()
+    devices=[d for d in prefs.devices if d.type==candidate]
+    if devices:
+        gpu_type=candidate
+        break
+if gpu_type:
+    for d in prefs.devices: d.use=d.type==gpu_type
+    s.cycles.device='GPU'
+else:
+    prefs.compute_device_type='NONE'
+    s.cycles.device='CPU'
+print('BAKE_DEVICE',s.cycles.device,gpu_type or 'CPU',flush=True)
+# The project baseline is AgX with medium-high contrast and exposure 0.1.
+# Refuse to bake a display atlas with a stale fallback transform.
+try:
+    s.view_settings.view_transform='AgX'
+    s.view_settings.look='AgX - Medium High Contrast'
+except Exception as exc:
+    raise RuntimeError('Cycles bake requires AgX color management; fix Blender OCIO config or set OCIO') from exc
+s.view_settings.exposure=0.1
 s.cycles.samples=48
 s.cycles.use_denoising=True
 # Honour the authored path depth (12 in the updated room); the previous
@@ -30,7 +54,7 @@ for v in views:
         bpy.ops.render.render(write_still=True)
     print('REFERENCE_DONE',v['name'],flush=True)
 
-manifest={'source':bpy.data.filepath,'samples':s.cycles.samples,'bounces':s.cycles.max_bounces,'view_transform':s.view_settings.view_transform,'look':s.view_settings.look,'exposure':s.view_settings.exposure,'groups':{}}
+manifest={'source':bpy.data.filepath,'samples':s.cycles.samples,'bounces':s.cycles.max_bounces,'device':s.cycles.device,'view_transform':s.view_settings.view_transform,'look':s.view_settings.look,'exposure':s.view_settings.exposure,'groups':{}}
 
 def bake_group(root_name, atlas_name, resolution, export_name):
     root=bpy.data.objects[root_name]

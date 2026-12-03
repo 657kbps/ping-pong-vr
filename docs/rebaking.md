@@ -20,26 +20,59 @@
 | [球台 GLB](../assets/models/ping_pong_table.glb) | [球台 EXR](../assets/lightmaps/cycles_table.exr) | [球台 AgX PNG](../assets/lightmaps/cycles_table_agx.png) |
 
 4. 检查本次生成的 `tests/results/cycles-match/bake_manifest.json` 中的源文件、网格列表、图集大小及烘焙参数；该清单用于溯源，不是 Cycles 运行时合批的加载依赖。
-5. 在 Godot 重新导入，保留导入 LOD 和 UV2。不要重新 unwrap 当前 Cycles 网格；UV2 已经指向最终烘焙图集。默认画面使用 AgX PNG，因此只替换 EXR 不会更新默认显示效果。
+5. 在 Godot 重新导入，保留导入 LOD 和 UV2。不要重新 unwrap 当前 Cycles 网格；UV2 已经指向最终烘焙图集。默认画面使用 AgX PNG，因此只替换 EXR 不会更新默认显示效果。台面白线由显示 shader 按 UV/物理尺寸程序化绘制，不读取白线 PNG，也不增加白线几何厚度；若模型改变白线宽度或位置，需同步更新 `cycles_room_material.gd` 中的 `TABLETOP_*` 参数。
 
-在项目根目录执行导入；Godot 需自行安装，下列本机缓存路径可替换为实际引擎路径：
+Linux 下 Blender 烘焙命令（在项目根目录执行；`blender` 需在 `PATH`，`.tools/cycles-match/source-new.blend` 为本地源副本）：
+
+```bash
+blender --background .tools/cycles-match/source-new.blend --python tools/bake_cycles_room.py
+```
+
+脚本优先使用 OptiX/CUDA，没有可用 GPU 时自动回退 CPU；烘焙统一使用 AgX、Medium High Contrast 和 0.1 曝光。
+
+如果 Linux 发行版自带 Blender 报 `OpenColorIO ... config.ocio ... version 2.5 ... not able to load`，说明系统 OpenColorIO 版本低于 Blender 自带配置版本。可生成一份兼容副本并通过 `OCIO` 启动（Blender 数据目录按实际安装版本调整）：
+
+```bash
+rm -rf /tmp/ocio
+cp -a /usr/share/blender/5.2/datafiles/colormanagement /tmp/ocio
+sed -i 's/^ocio_profile_version: 2.5/ocio_profile_version: 2.4/' /tmp/ocio/config.ocio
+OCIO=/tmp/ocio/config.ocio blender --background .tools/cycles-match/source-new.blend --python tools/bake_cycles_room.py
+```
+
+在项目根目录执行导入；Godot 需自行安装，下列本机缓存路径可替换为实际引擎路径。
+
+Windows（PowerShell）：
 
 ```powershell
 $godot = '.\.tools\godot\Godot_v4.7.2-stable_win64_console.exe'
 & $godot --headless --editor --import --xr-mode off --path .
 ```
 
+Linux（bash；`godot` 已在 `PATH`，否则替换为实际可执行文件路径）：
+
+```bash
+godot --headless --editor --import --xr-mode off --path .
+```
+
 ## 球网两侧金属反射重烘焙
 
 ### 执行命令
 
-在项目根目录运行[反射烘焙脚本](../tools/bake_net_reflection.gd)：
+在项目根目录运行[反射烘焙脚本](../tools/bake_net_reflection.gd)。
+
+Windows（PowerShell，D3D12）：
 
 ```powershell
 & '.\.tools\godot\Godot_v4.7.2-stable_win64_console.exe' --xr-mode off --path . --rendering-method mobile --rendering-driver d3d12 --script res://tools/bake_net_reflection.gd
 ```
 
-命令需要 Windows 图形会话和 GPU，不能加 `--headless`。脚本只支持当前 Cycles 图集场景。
+Linux（bash，Vulkan）：
+
+```bash
+godot --xr-mode off --path . --rendering-method mobile --rendering-driver vulkan --script res://tools/bake_net_reflection.gd
+```
+
+命令需要图形会话和可用 GPU，不能加 `--headless`。脚本只支持当前 Cycles 图集场景。
 
 ### 捕获与输出
 
@@ -69,10 +102,19 @@ BAKE SAVED res://assets/reflections/hall_static.res: 512x512 layers=6 ... mipmap
 
 验证材质绑定、六面资源、mipmap、合批及受光层：
 
+Windows（PowerShell）：
+
 ```powershell
 $godot = '.\.tools\godot\Godot_v4.7.2-stable_win64_console.exe'
 & $godot --headless --xr-mode off --path . --script res://tests/cycles_batching_test.gd
 & $godot --headless --xr-mode off --path . --script res://tests/dynamic_lighting_test.gd
+```
+
+Linux（bash）：
+
+```bash
+godot --headless --xr-mode off --path . --script res://tests/cycles_batching_test.gd
+godot --headless --xr-mode off --path . --script res://tests/dynamic_lighting_test.gd
 ```
 
 2026-11-03 的历史反射烘焙记录：30 个方向采样通过，最大 RGB 误差为 0，六面资源及 mipmap 保存验证通过。历史合批与反射回归为 43 项、0 失败，历史受光回归为 50 项、0 失败；球台固定部件仍为 4 个静态批次。
