@@ -115,7 +115,10 @@ pub fn intercept_with_chase(position: DVec3, velocity: DVec3, spin: DVec3, bounc
         previous = Some(sample.clone());
         let s = &point;
         let pos = s.position;
-        if pos.x < 0.20 || pos.x > 2.55 || pos.y < 0.85 || pos.y > max_y || pos.z.abs() > 1.28 { return; }
+        // Net-cord drops can settle inside x=0.20; do not reject a legal
+        // contact just because the ball is short. Body/pose limits still
+        // decide whether the paddle can actually reach it.
+        if pos.x < 0.08 || pos.x > 2.55 || pos.y < 0.85 || pos.y > max_y || pos.z.abs() > 1.28 { return; }
         let travel = current.distance(pos + DVec3::X * 0.05);
         let deficit = (travel - speed * s.time.max(0.0)).max(0.0);
         let chase_score = deficit + (pos.x - 1.55).abs() * 0.12 + (pos.y - 1.02).abs() * 0.15;

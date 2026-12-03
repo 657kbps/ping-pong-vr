@@ -443,7 +443,11 @@ func _physics_process(delta: float) -> void:
 				_publish_motion()
 			return
 		if _chase_valid and _chase_at - _time > -0.06:
-			var min_x := GameConstants.TABLE_HALF_LENGTH + 0.18 if int(ball.ai_bounces_since_hit) == 0 else 0.95
+			# A net-cord drop can land almost on the net. The normal back-of-
+			# the-table clamp made the master AI watch it bounce twice; allow
+			# the chase target to move inside the table (the body reach and
+			# table-floor guard still prevent clipping).
+			var min_x := 0.35 if int(ball.ai_bounces_since_hit) == 0 else 0.10
 			var chase := Vector3(clampf(_chase_center.x, min_x, 2.45),
 					clampf(_chase_center.y, 0.89, 1.55), clampf(_chase_center.z, -1.22, 1.22))
 			var chase_bh := chase.z > 0.10

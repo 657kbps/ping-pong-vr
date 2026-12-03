@@ -22,7 +22,9 @@ func advance(center: Vector3, pose: Basis, dt: float, speed: float, acceleration
 	if dt <= 0.0:
 		return
 	var grip := center - pose.y * GameConstants.PADDLE_BLADE_OFFSET
-	var target := Vector3(clampf(grip.x + 0.34, 0.92, 2.82),
+	# The lower x bound lets the invisible torso lean in for a short net-cord
+	# ball; the arm reach and pose-floor checks keep the blade legal.
+	var target := Vector3(clampf(grip.x + 0.34, 0.45, 2.82),
 			clampf(grip.y + 0.33, 1.25, 1.65), clampf(grip.z - 0.12, -0.95, 0.95))
 	var limit_speed := minf(speed * 0.72, 5.8)
 	var limit_acceleration := minf(acceleration * 0.48, 120.0)

@@ -92,6 +92,14 @@ func _ready() -> void:
 	shots.append({"name": "log_net_clip_73s", "origin": Vector3(-0.907748, 1.162238, -0.030232),
 		"v": Vector3(2.705184, 1.068483, -0.387386), "spin": Vector3(-12.977, 3.588, 54.511), "z": 0.017,
 		"net_expect": "clear"})
+	# 2026-11-07 master single-player: a player return clipped the tape and
+	# dropped almost vertically on the AI side. It bounced twice near the net
+	# because the short-ball chase was clamped behind the table edge. Start at
+	# the measured post-net state so this regression is independent of cloth
+	# deflection.
+	shots.append({"name": "log_short_drop_515s", "origin": Vector3(0.02, 0.925, 0.213),
+		"v": Vector3(0.198, 0.923, -0.745), "spin": Vector3(-34.8, 5.1, -31.6), "z": 0.213,
+		"master_only": true})
 	# 2026-11-05 PICO: these legal, moderately slow serves caused repeated
 	# feed solve failures. Start at the real ball centre after rubber contact.
 	shots.append({"name": "log_pico_773s", "origin": Vector3(-1.667271, 0.933859, 0.305586),
@@ -134,6 +142,8 @@ func _ready() -> void:
 		var attempted := 0
 		for shot in shots:
 			if bool(shot.get("elite_only", false)) and level != 6:
+				continue
+			if bool(shot.get("master_only", false)) and level < 5:
 				continue
 			ball.hide_ball()
 			robot.reset_for_serve()
