@@ -4,6 +4,7 @@
 /export_credentials.cfg
 
 # Local tools, SDKs, work copies and caches
+/.dsh/
 /.tools/
 /.uv-cache/
 /.localapp/
