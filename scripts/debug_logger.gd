@@ -10,6 +10,7 @@ const LOG_FILE_USER := "user://debug_session.log"
 const TELEMETRY_INTERVAL := 0.10 # 10 Hz telemetry during live points
 const NEAR_MISS_THRESHOLD := 0.35 # 35 cm distance to track near misses
 const CONSOLE_TAGS := ["INIT", "SYSTEM", "SERVE_GRAB", "SERVE_RELEASE", "PADDLE_HIT", "NEAR_MISS", "POINT_AWARDED", "GAME_OVER"]
+const CONSOLE_PREFIXES := ["ONLINE_", "SESSION_", "VOICE_", "PINGBALL_", "REMOTE_", "MENU_", "AUDIO_", "NET_"]
 
 var enabled := false
 var log_path := ""
@@ -438,6 +439,16 @@ func _on_point_awarded(side: int, reason: String) -> void:
 	_file.flush()
 
 
+func log_external(tag: String, message: String) -> void:
+	# OnlineMatch/OnlineBotClient use the same per-session file as the local
+	# single-player telemetry so device runs have one complete timeline. Flush
+	# each event: an online session may be force-stopped before the next buffer
+	# flush, and diagnostics are event-level, not per-frame.
+	_log(tag, message)
+	if _file != null:
+		_file.flush()
+
+
 func _log(tag: String, message: String) -> void:
 	if _file == null:
 		return
@@ -445,7 +456,13 @@ func _log(tag: String, message: String) -> void:
 	var line := "[%08.3f][%s] %s" % [time_sec, tag, message]
 	_file.store_line(line)
 	# Also print key events to engine output for instant console viewing:
-	if tag in CONSOLE_TAGS:
+	var console_visible := tag in CONSOLE_TAGS
+	if not console_visible:
+		for prefix in CONSOLE_PREFIXES:
+			if tag.begins_with(prefix):
+				console_visible = true
+				break
+	if console_visible:
 		print(line)
 
 

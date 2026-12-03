@@ -17,6 +17,9 @@ const TRAIL_MIN_SPEED := 1.8
 const TRAIL_COLOR := Color(1.0, 1.0, 1.0)
 const TRAIL_MAX_ALPHA := 0.20
 const BALL_COLOR := Color(0.97, 0.96, 0.92)
+# Online PingBall compensation fades the immediate prediction out when the
+# delayed authoritative ball appears; this rate reaches 0% in 0.3 s.
+const VISUAL_ALPHA_RATE := 1.0 / 0.3
 const SHADOW_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled;
@@ -31,12 +34,18 @@ void fragment() {
 
 var active := false
 var held := false
+# Remote serve snapshots are sparse compared with the render frame. Keep a
+# visual target and ease toward it; local hand-held positions still use the
+# exact hold_at() path.
+var _hold_target := Vector3.ZERO
+var _hold_smoothing := false
 var grabbed := false
 var grabbable := false
 var on_table := false
 var simulation_enabled := true
 
 var paddles: Array = []
+var _paddle_group_fallback := true
 var last_hit_by = null
 var last_hit_side := 0
 var rally_hits := 0
@@ -82,7 +91,10 @@ var _trail_mesh: ImmediateMesh
 var _trail_instance: MeshInstance3D
 var _trail_material: StandardMaterial3D
 var _visual: Node3D
+var _ball_mesh: MeshInstance3D
 var _ball_material: StandardMaterial3D
+var _visual_alpha := 1.0
+var _visual_alpha_target := 1.0
 var _shadow: MeshInstance3D
 var _shadow_material: ShaderMaterial
 var _soft_nets: Array = []
@@ -130,14 +142,21 @@ func _ready() -> void:
 	_collision_capture_enabled = PhysicsTelemetry.enabled() and bool(ProjectSettings.get_setting("physics/telemetry/collision_capture", false))
 
 
-func set_paddles(values: Array) -> void:
+func set_paddles(values: Array, fallback_to_group: bool = true) -> void:
 	paddles = values
+	# Online matches set an explicit, possibly empty, paddle list. An empty
+	# list must mean "no collider", not "use every paddle in the scene".
+	_paddle_group_fallback = fallback_to_group
 
 
 func notify_net_contact(world_position: Vector3, speed: float) -> void:
 	# SoftNet reports its two-way cloth contact through the same signal as a
 	# regular physics net body, so scoring, sound and AI replanning stay intact.
 	net_touched.emit(world_position, speed)
+
+
+func set_soft_nets(nets: Array) -> void:
+	_soft_nets = nets
 
 
 func _soft_net_nodes() -> Array:
@@ -151,6 +170,46 @@ func set_simulation_enabled(value: bool) -> void:
 	_update_freeze()
 
 
+# Presentation-only opacity. Physics, scoring and network state stay untouched;
+# used when the online PingBall becomes the authoritative visible copy.
+# `immediate` snaps the value in one frame: when the delayed PingBall is hidden
+# (remote return, point result, serve setup) the main ball must never spend
+# another 0.3 s fading back in, because that reads as the ball disappearing.
+func set_visual_alpha(value: float, immediate: bool = false) -> void:
+	_visual_alpha_target = clampf(value, 0.0, 1.0)
+	if immediate:
+		_visual_alpha = _visual_alpha_target
+		_apply_visual_alpha()
+
+
+func get_visual_alpha() -> float:
+	return _visual_alpha
+
+
+func is_mesh_visible() -> bool:
+	return _ball_mesh != null and _ball_mesh.visible
+
+
+func _update_visual_alpha(delta: float) -> void:
+	if is_equal_approx(_visual_alpha, _visual_alpha_target):
+		return
+	_visual_alpha = move_toward(_visual_alpha, _visual_alpha_target,
+			VISUAL_ALPHA_RATE * maxf(delta, 0.0))
+	_apply_visual_alpha()
+
+
+func _apply_visual_alpha() -> void:
+	# Alpha-blend the unique ball material instead of GeometryInstance3D
+	# transparency: the latter is ignored by the Compatibility renderer used
+	# on the PICO build.
+	if _ball_material != null:
+		var color := _ball_material.albedo_color
+		color.a = _visual_alpha
+		_ball_material.albedo_color = color
+	if _ball_mesh != null:
+		_ball_mesh.visible = _visual_alpha > 0.01
+
+
 func _update_freeze() -> void:
 	# The RigidBody3D is a transform host only; Rust owns ball integration.
 	freeze = true
@@ -159,6 +218,9 @@ func _update_freeze() -> void:
 func _reset_ball_tracking() -> void:
 	if _native_ball != null:
 		_native_ball.reset()
+	_visual_alpha = 1.0
+	_visual_alpha_target = 1.0
+	_apply_visual_alpha()
 	_native_prediction.clear()
 	last_hit_by = null
 	last_hit_side = 0
@@ -178,6 +240,8 @@ func _reset_ball_tracking() -> void:
 
 
 func hold_at(world_position: Vector3) -> void:
+	_hold_smoothing = false
+	_hold_target = world_position
 	active = false
 	held = true
 	grabbed = false
@@ -192,7 +256,21 @@ func hold_at(world_position: Vector3) -> void:
 	_update_shadow()
 
 
+func hold_at_smoothed(world_position: Vector3) -> void:
+	# Remote serve positions arrive at 90 Hz while the headset renders at 90+
+	# fps and network jitter can leave gaps. Do not reset all tracking state on
+	# every packet; ease the visible ball toward the newest authoritative anchor.
+	if not held or not _hold_smoothing:
+		hold_at(world_position)
+		_hold_smoothing = true
+		return
+	_hold_target = world_position
+	visible = true
+	_update_shadow()
+
+
 func place_on_table(world_position: Vector3) -> void:
+	_hold_smoothing = false
 	active = false
 	held = true
 	grabbed = false
@@ -212,6 +290,7 @@ func set_grabbable(value: bool) -> void:
 
 
 func grab_into_hand(world_position: Vector3) -> void:
+	_hold_smoothing = false
 	if not grabbable and not on_table:
 		return
 	active = false
@@ -237,6 +316,7 @@ func update_grabbed_position(world_position: Vector3) -> void:
 
 func release_from_hand(world_position: Vector3, release_velocity: Vector3,
 		release_spin: Vector3) -> void:
+	_hold_smoothing = false
 	grabbed = false
 	held = false
 	on_table = false
@@ -311,6 +391,26 @@ func launch_from(world_position: Vector3, initial_velocity: Vector3, initial_spi
 	launched.emit(world_position)
 
 
+func apply_network_state(world_position: Vector3, network_velocity: Vector3,
+		network_spin: Vector3, simulate: bool = true) -> void:
+	# Each HIT starts a new receiver-owned segment. Reset native contact
+	# latches so the preceding segment cannot suppress a legitimate collision.
+	_reset_ball_tracking()
+	held = false
+	grabbed = false
+	on_table = false
+	grabbable = false
+	active = true
+	visible = true
+	global_position = world_position
+	velocity = network_velocity.limit_length(GameConstants.BALL_MAX_SPEED)
+	spin = GameConstants.limit_spin(network_spin)
+	simulation_enabled = simulate
+	_update_freeze()
+	sleeping = false
+	_update_shadow()
+
+
 func hide_ball() -> void:
 	active = false
 	held = false
@@ -359,7 +459,9 @@ func _step_native_ball(delta: float) -> void:
 	var started := Time.get_ticks_usec()
 	var motions: Array[Dictionary] = []
 	var by_id: Dictionary = {}
-	var active_paddles: Array = paddles if not paddles.is_empty() else get_tree().get_nodes_in_group("paddle")
+	var active_paddles: Array = paddles
+	if active_paddles.is_empty() and _paddle_group_fallback:
+		active_paddles = get_tree().get_nodes_in_group("paddle")
 	for paddle in active_paddles:
 		if not is_instance_valid(paddle) or not paddle.collision_enabled:
 			continue
@@ -588,7 +690,13 @@ func _exit_tree() -> void:
 	PhysicsTelemetry.flush()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if held and _hold_smoothing:
+		# 28 ms critically damped-ish follow; the target remains authoritative.
+		var weight := 1.0 - exp(-delta / 0.028)
+		global_position = global_position.lerp(_hold_target, weight)
+		_update_shadow()
+	_update_visual_alpha(delta)
 	if _ball_material != null:
 		var target_emission := 0.35
 		if grabbable and visible:
@@ -603,6 +711,8 @@ func _process(_delta: float) -> void:
 func _build_visuals() -> void:
 	var ball_material := StandardMaterial3D.new()
 	ball_material.albedo_color = BALL_COLOR
+	# Required for the PingBall fade on the mobile Compatibility renderer.
+	ball_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ball_material.roughness = 0.32
 	ball_material.metallic = 0.0
 	ball_material.emission_enabled = true
@@ -630,6 +740,7 @@ func _build_visuals() -> void:
 	# real-time shadow map only adds a crawling, double-darkened edge.
 	ball_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_visual.add_child(ball_mesh)
+	_ball_mesh = ball_mesh
 
 	_trail_mesh = ImmediateMesh.new()
 	_trail_material = StandardMaterial3D.new()
@@ -683,6 +794,11 @@ func _sample_trail_points() -> void:
 func _update_trail() -> void:
 	if not is_instance_valid(_trail_mesh):
 		return
+	if _visual_alpha <= 0.01:
+		if _trail_mesh.get_surface_count() > 0:
+			_trail_mesh.clear_surfaces()
+		_trail_instance.visible = false
+		return
 	# Also sample the rendered pose, as before, without losing the intervening
 	# physics samples. A camera move still rebuilds the camera-facing ribbon.
 	_sample_trail_points()
@@ -715,7 +831,7 @@ func _update_trail() -> void:
 			side = Vector3(0.0, 0.0, 0.01)
 		else:
 			side = side.normalized() * lerpf(0.0035, 0.009, float(i) * inverse_span)
-		var alpha := lerpf(0.0, TRAIL_MAX_ALPHA, float(i) * inverse_span)
+		var alpha := lerpf(0.0, TRAIL_MAX_ALPHA, float(i) * inverse_span) * _visual_alpha
 		var color := Color(TRAIL_COLOR.r, TRAIL_COLOR.g, TRAIL_COLOR.b, alpha)
 		_trail_mesh.surface_set_color(color)
 		_trail_mesh.surface_add_vertex(point - side)
@@ -746,5 +862,6 @@ func _update_shadow() -> void:
 	_shadow.scale = Vector3(diameter, diameter, 1.0)
 	# This soft projected shadow is the ball's only shadow in the lightmapped
 	# arena; it stays stable while the headset moves and fades with height.
-	var alpha := clampf(0.16 - height * 0.040, 0.025, 0.16)
+	var alpha := clampf(0.16 - height * 0.040, 0.025, 0.16) * _visual_alpha
+	_shadow.visible = alpha > 0.001
 	_shadow_material.set_shader_parameter("shadow_color", Color(0.0, 0.0, 0.0, alpha))
