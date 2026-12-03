@@ -17,9 +17,20 @@ const SERVE_BALL_OFFSET := Vector3(0.0, 0.026, -0.070)
 const GRIP_RAISE_DEGREES := 25.0
 const GRIP_INWARD_DEGREES := 10.0
 const GRIP_ROLL_DEGREES := 82.0
-# Match ball.gd's approaching-impact gate; resting/speculative contacts stay silent.
-const PADDLE_HAPTIC_MIN_SPEED := 0.05
-const PADDLE_HAPTIC_FULL_SPEED := 18.0
+# The native kernel only reports completed strokes, so the gate can sit at a
+# real touch. Typical human rally impacts are about 2.5-6.5 m/s (p99 ~6.6) and
+# clean smashes approach 10 m/s; scaling to 18 m/s left every normal hit at
+# 6-15% amplitude for ~15 ms, which is below what a PICO linear motor renders.
+const PADDLE_HAPTIC_MIN_SPEED := 0.4
+const PADDLE_HAPTIC_FULL_SPEED := 10.0
+# PICO 4's wideband controller motor is specified around 50-500 Hz. A concrete
+# frequency inside that band is more portable than asking the runtime for its
+# default with 0 Hz (some runtimes ignore the default path for short pulses).
+const PADDLE_HAPTIC_FREQUENCY := 160.0
+const PADDLE_HAPTIC_MIN_AMPLITUDE := 0.18
+const PADDLE_HAPTIC_MAX_AMPLITUDE := 1.0
+const PADDLE_HAPTIC_MIN_DURATION := 0.035
+const PADDLE_HAPTIC_MAX_DURATION := 0.085
 
 var ball = null
 var paddle: Paddle
@@ -242,15 +253,18 @@ static func _paddle_hit_haptic_parameters(impact_speed: float) -> Vector2:
 		return Vector2.ZERO
 	var weight := clampf(inverse_lerp(PADDLE_HAPTIC_MIN_SPEED,
 			PADDLE_HAPTIC_FULL_SPEED, impact_speed), 0.0, 1.0)
-	return Vector2(lerpf(0.06, 0.28, weight), lerpf(0.012, 0.026, weight))
+	return Vector2(
+			lerpf(PADDLE_HAPTIC_MIN_AMPLITUDE, PADDLE_HAPTIC_MAX_AMPLITUDE, weight),
+			lerpf(PADDLE_HAPTIC_MIN_DURATION, PADDLE_HAPTIC_MAX_DURATION, weight))
 
 
 func haptic_paddle_hit(impact_speed: float) -> void:
 	var pulse := _paddle_hit_haptic_parameters(impact_speed)
 	if pulse == Vector2.ZERO or dominant_controller == null or not dominant_controller.get_is_active():
 		return
-	# Zero frequency lets the XR runtime choose the device's preferred frequency.
-	dominant_controller.trigger_haptic_pulse("haptic", 0.0, pulse.x, pulse.y, 0.0)
+	# Only the controller holding the paddle is the dominant controller here.
+	dominant_controller.trigger_haptic_pulse("haptic", PADDLE_HAPTIC_FREQUENCY,
+			pulse.x, pulse.y, 0.0)
 
 
 func haptic_pulse(strength: float) -> void:
@@ -260,7 +274,7 @@ func haptic_pulse(strength: float) -> void:
 
 func haptic_toss() -> void:
 	if offhand_controller != null and offhand_controller.get_is_active():
-		offhand_controller.trigger_haptic_pulse("haptic", 45.0, 0.40, 0.06, 0.0)
+		offhand_controller.trigger_haptic_pulse("haptic", 60.0, 0.40, 0.06, 0.0)
 
 
 func _can_use_paddle_physics() -> bool:

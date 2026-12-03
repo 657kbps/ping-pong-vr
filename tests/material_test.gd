@@ -206,15 +206,10 @@ func _run() -> void:
 				and paddle.back_material.emission == Color(0.02, 0.025, 0.03)
 				and is_equal_approx(paddle.back_material.emission_energy_multiplier, 0.2),
 				"The black face retains its existing readability emission")
-	var slow_trail := PingPongBall.trail_color_for_speed(PingPongBall.TRAIL_MIN_SPEED)
-	var blue_trail := PingPongBall.trail_color_for_speed(PingPongBall.TRAIL_BLUE_SPEED)
-	var red_trail := PingPongBall.trail_color_for_speed(PingPongBall.TRAIL_RED_SPEED)
-	_check(slow_trail.r > 0.85 and slow_trail.g > 0.9 and slow_trail.b > 0.9,
-			"Ball trail stays white at slow speed")
-	_check(blue_trail.b > 0.9 and blue_trail.b > blue_trail.r,
-			"Ball trail turns blue at rally speed")
-	_check(red_trail.r > 0.9 and red_trail.r > red_trail.b,
-			"Ball trail turns red at smash speed")
+	_check(PingPongBall.TRAIL_COLOR.is_equal_approx(Color(1.0, 1.0, 1.0)),
+			"Ball trail uses one fixed colour for every ball speed")
+	_check(is_equal_approx(PingPongBall.TRAIL_MAX_ALPHA, 0.20),
+			"Trail keeps its existing subtle opacity")
 	imported.free()
 	first.free()
 	second.free()

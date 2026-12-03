@@ -10,16 +10,13 @@ signal launched(world_position: Vector3)
 signal released(world_position: Vector3)
 signal left_play_area(world_position: Vector3)
 
-# Trail hue follows the sampled ball speed: slow stays white, rally pace turns
-# blue, and smashes approach red. Alpha stays low so the ribbon remains subtle.
+# The trail is deliberately monochrome; ball speed only gates whether it is
+# sampled. One fixed colour keeps it subtle and independent of velocity noise.
 const TRAIL_MAX_POINTS := 14
 const TRAIL_MIN_SPEED := 1.8
-const TRAIL_BLUE_SPEED := 16.0
-const TRAIL_RED_SPEED := 32.0
-const TRAIL_SLOW_COLOR := Color(1.0, 1.0, 1.0)
-const TRAIL_BLUE_COLOR := Color(0.35, 0.62, 1.0)
-const TRAIL_RED_COLOR := Color(1.0, 0.30, 0.26)
+const TRAIL_COLOR := Color(1.0, 1.0, 1.0)
 const TRAIL_MAX_ALPHA := 0.20
+const BALL_COLOR := Color(0.97, 0.96, 0.92)
 const SHADOW_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled;
@@ -81,7 +78,6 @@ var last_contact_paddle = null
 var last_table_normal := Vector3.ZERO
 var last_table_position := Vector3.ZERO
 var _trail_points: Array = []
-var _trail_speeds: Array = []
 var _trail_mesh: ImmediateMesh
 var _trail_instance: MeshInstance3D
 var _trail_material: StandardMaterial3D
@@ -178,7 +174,6 @@ func _reset_ball_tracking() -> void:
 	last_contact_normal = Vector3.ZERO
 	last_contact_position = Vector3.ZERO
 	_trail_points.clear()
-	_trail_speeds.clear()
 	_update_trail()
 
 
@@ -326,7 +321,6 @@ func hide_ball() -> void:
 	velocity = Vector3.ZERO
 	spin = Vector3.ZERO
 	_trail_points.clear()
-	_trail_speeds.clear()
 	_update_trail()
 	_update_freeze()
 	_update_shadow()
@@ -608,7 +602,7 @@ func _process(_delta: float) -> void:
 
 func _build_visuals() -> void:
 	var ball_material := StandardMaterial3D.new()
-	ball_material.albedo_color = Color(0.97, 0.96, 0.92)
+	ball_material.albedo_color = BALL_COLOR
 	ball_material.roughness = 0.32
 	ball_material.metallic = 0.0
 	ball_material.emission_enabled = true
@@ -675,29 +669,15 @@ func _sample_trail_points() -> void:
 	var speed := velocity.length()
 	if not active or held or speed < TRAIL_MIN_SPEED:
 		_trail_points.clear()
-		_trail_speeds.clear()
 		return
 	if _trail_points.size() == 0:
 		_trail_points.append(global_position)
-		_trail_speeds.append(speed)
 	else:
 		var last_point: Vector3 = _trail_points[_trail_points.size() - 1]
 		if last_point.distance_to(global_position) > 0.020:
 			_trail_points.append(global_position)
-			_trail_speeds.append(speed)
 			while _trail_points.size() > TRAIL_MAX_POINTS:
 				_trail_points.remove_at(0)
-				_trail_speeds.remove_at(0)
-
-
-static func trail_color_for_speed(speed: float) -> Color:
-	if speed <= TRAIL_BLUE_SPEED:
-		var blue_blend := clampf(
-				(speed - TRAIL_MIN_SPEED) / (TRAIL_BLUE_SPEED - TRAIL_MIN_SPEED), 0.0, 1.0)
-		return TRAIL_SLOW_COLOR.lerp(TRAIL_BLUE_COLOR, blue_blend)
-	var red_blend := clampf(
-			(speed - TRAIL_BLUE_SPEED) / (TRAIL_RED_SPEED - TRAIL_BLUE_SPEED), 0.0, 1.0)
-	return TRAIL_BLUE_COLOR.lerp(TRAIL_RED_COLOR, red_blend)
 
 
 func _update_trail() -> void:
@@ -720,11 +700,12 @@ func _update_trail() -> void:
 		camera_position = camera.global_position
 
 	_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
-	var current_speed := velocity.length()
-	for i in range(_trail_points.size()):
+	var point_count := _trail_points.size()
+	var inverse_span := 1.0 / float(point_count - 1)
+	for i in range(point_count):
 		var point: Vector3 = _trail_points[i]
 		var previous_point: Vector3 = _trail_points[maxi(i - 1, 0)]
-		var next_point: Vector3 = _trail_points[mini(i + 1, _trail_points.size() - 1)]
+		var next_point: Vector3 = _trail_points[mini(i + 1, point_count - 1)]
 		var tangent := next_point - previous_point
 		if tangent.length() < 0.0001:
 			tangent = Vector3(1.0, 0.0, 0.0)
@@ -733,13 +714,9 @@ func _update_trail() -> void:
 		if side.length() < 0.0001:
 			side = Vector3(0.0, 0.0, 0.01)
 		else:
-			side = side.normalized() * lerpf(0.0035, 0.009, float(i) / float(_trail_points.size() - 1))
-		var point_speed := current_speed
-		if i < _trail_speeds.size():
-			point_speed = float(_trail_speeds[i])
-		var trail_color := trail_color_for_speed(point_speed)
-		var alpha := lerpf(0.0, TRAIL_MAX_ALPHA, float(i) / float(_trail_points.size() - 1))
-		var color := Color(trail_color.r, trail_color.g, trail_color.b, alpha)
+			side = side.normalized() * lerpf(0.0035, 0.009, float(i) * inverse_span)
+		var alpha := lerpf(0.0, TRAIL_MAX_ALPHA, float(i) * inverse_span)
+		var color := Color(TRAIL_COLOR.r, TRAIL_COLOR.g, TRAIL_COLOR.b, alpha)
 		_trail_mesh.surface_set_color(color)
 		_trail_mesh.surface_add_vertex(point - side)
 		_trail_mesh.surface_set_color(color)
