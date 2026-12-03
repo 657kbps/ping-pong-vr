@@ -2,7 +2,7 @@
 
 ## 项目概况
 
-Ping Pong VR 是一个基于 **Godot 4.7.2** 的 VR 乒乓球游戏，使用 **OpenXR** 驱动头显与双控制器，支持玩家对战 AI、比赛计分、左右手选择和训练场。
+Ping Pong VR 是一个基于 **Godot 4.7.2** 的 VR 乒乓球游戏，使用 **OpenXR** 驱动头显与双控制器，支持玩家对战 AI、联机对战、比赛计分、左右手选择和训练场。
 
 - 物理固定 **180 Hz**；球、球拍与软网由 **Rust GDExtension** 统一实现，Jolt 只承担球拍刚体/控制器跟踪。项目不再保留 GDScript 物理回退，缺少原生库时必须构建失败或启动报错。
 - 渲染面向移动端 XR：静态球馆使用 Blender Cycles 离线光照图集、运行时静态合批和保守背面剔除；动态球、球拍使用轻量接触阴影。
@@ -38,7 +38,8 @@ ping-pong-vr/
 | `scripts/ball.gd` / `scripts/paddle.gd` | 球体空气动力与碰撞、持拍手和球拍刚体 |
 | `scripts/ai_player.gd` / `scripts/trajectory.gd` | AI 拦截、挥拍规划与轨迹预测 |
 | `scripts/game_constants.gd` | 共享尺寸、物理、胶皮与比赛常量 |
-| `scripts/match_controller.gd` | 发球、计分、局分和胜负规则 |
+| `scripts/match_controller.gd` | 单机发球、计分、局分和胜负规则 |
+| `scripts/online/` | UDP 会话、球权/比分同步与远端球拍代理；生产中继在 `relay/`（TypeScript，Biome 校验） |
 | `scripts/room_builder.gd` / `scripts/soft_net.gd` | 静态球馆组装与可变形球网 |
 | `scripts/native_physics.gd` / `rust/` | 唯一的 Rust 物理后端与参数 profile |
 | `scripts/cycles_static_batching.gd` | 启动时生成静态光照合批 |
@@ -63,6 +64,10 @@ python3 tests/run_tests.py
 python3 tests/run_tests.py --fps 72 90 120
 python3 tests/run_tests.py --suite physics_test --suite ai_test
 
+# 真实双进程联机 E2E：一个 Node.js relay + 两个独立 bot 进程
+# 先确保 relay/dist 已构建：cd relay && npm run build
+python3 tests/online_two_bot_e2e.py
+
 # Rust 单元/属性测试
 CARGO_HOME="$PWD/.cargo-cache" cargo test --locked --manifest-path rust/Cargo.toml --workspace
 ```
@@ -77,6 +82,7 @@ Windows 原生构建使用 `py -3 scripts/build_native_physics.py windows --arch
 - 物理尺寸、速度、胶皮与比赛规则常量集中在 `game_constants.gd`；可调物理参数优先进入 `physics_profiles/` 的 schema v1 JSON，不要在多个脚本里复制魔法数字。
 - Rust 原生物理是唯一物理路径，不保留 GDScript 回退。修改 `rust/` 或 `native_physics.gd` 后运行完整原生回归；缺失 `PingPongPhysics`、`RustBallKernel` 或 `RustSoftNet` 时 `NativePhysics.require_runtime()` 必须阻止游戏启动。
 - 修改玩法、构建流程或性能基线时同步更新对应 `docs/` 文档；用户可见文本保持项目现有的中文风格。
+- **修改联机相关代码后必须运行双进程 E2E。** 涉及 `scripts/online/`、`relay/`、联机菜单/HUD、赛后/重连、语音或协议时，除标准 Godot 联机回归外必须执行 `python3 tests/online_two_bot_e2e.py`；改了 `relay/src/` 先 `cd relay && npm run build`。测试设计、场景和常见坑见 [docs/online-e2e-testing.md](docs/online-e2e-testing.md)。
 - 不要提交密钥、签名文件、APK、日志、测试输出或其他本地生成物。
 
 ## 性能优先
@@ -107,10 +113,13 @@ Windows 原生构建使用 `py -3 scripts/build_native_physics.py windows --arch
 | --- | --- |
 | 纯文档 | 核对命令、路径、链接与配置一致性 |
 | 普通 GDScript / 场景 | `python3 tests/run_tests.py` |
+| 联机 / 菜单入口 | `python3 tests/run_tests.py --suite online_test --suite online_main_test --suite menu_flow_test` + `python3 tests/online_two_bot_e2e.py`（改了 `relay/src/` 先重新构建 relay） |
 | 原生物理 / `rust/` | 构建扩展 + `cargo test` + `python3 tests/run_tests.py`（并跑 72/90/120 FPS 调度） |
 | 物理、球拍、AI、球网 | `physics_test`、`hit_lab`、`ai_test`、`soft_net_test`、`net_contact_test` |
 | 渲染、材质、合批、光照 | `cycles_batching_test`、`dynamic_lighting_test`、`net_render_test`、`material_test` |
 | 性能相关 | 上述相关套件 + 72/90/120 FPS 调度验证 + 设备或基准数据 |
+
+**联机硬性要求：** 标准 Godot 联机套件只覆盖单进程逻辑，不能替代双进程 E2E。修改联机功能后必须至少跑一遍双进程 E2E；涉及协议、中继阶段、重连、语音或视觉表现时应跑完整套件，并检查本轮 `tests/results/e2e-two-bot/<时间>/summary.md` / `summary.json`，不要引用历史结果。双进程 E2E 运行时间较长，不能塞进 `tests/run_tests.py` 的单套件 55 秒限制，需单独串行执行，避免和其他 Godot 回归并行争抢 CPU。
 
 提交前检查 `git diff --check`，确认没有把 `tests/results/`、`build/`、`dist/`、`.godot/`、APK、日志或签名材料加入版本控制。测试通过数、设备指标和历史基线不要写死在本文件或文档中，应引用本轮实际日志。
 
@@ -118,6 +127,8 @@ Windows 原生构建使用 `py -3 scripts/build_native_physics.py windows --arch
 
 - [README.md](README.md)：项目介绍、操作方式和快速开始
 - [docs/development.md](docs/development.md)：目录边界、资源导入、日志与版本管理
+- [docs/multiplayer.md](docs/multiplayer.md)：中继启动、房间号、客户端配置与无头联机测试
+- [docs/online-e2e-testing.md](docs/online-e2e-testing.md)：双进程联机 E2E 的场景、故障注入、视觉/语音校验与踩坑
 - [docs/performance.md](docs/performance.md)：静态合批、背面剔除、光照成本与验证边界
 - [docs/native-physics.md](docs/native-physics.md)：Rust 构建、后端切换、profile 与基准测试
 - [tests/README.md](tests/README.md)：Godot/Python 回归套件与设备诊断

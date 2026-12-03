@@ -32,6 +32,58 @@ Windows 将构建命令的平台改为 `windows --arch x86_64`。`run_tests.py` 
 
 [球网显示回归](net_render_test.gd)读取实际导入网格，检查形变覆盖、纹理采样、范围与缓存；[球网接触回归](net_contact_test.gd)覆盖实体响应、网顶真实净空、高速 CCD 与擦过不误报；[碰撞捕获回归](collision_capture_test.gd)验证近拍记录、姿态时间戳和接触状态。
 
+[联机回归](online_test.gd) 在无头模式启动 UDP relay、两个真实会话、两套球拍/球和服务器权威比赛状态机，验证握手、房间、球拍镜像、发球球权切换、服务器得分、ADPCM 编解码与 FEC、PingBall 采样、断线暂停和 token 重连；[联机主场景回归](online_main_test.gd) 启动两个完整 `main.tscn`，验证菜单创建/加入、服务器开局、HUD、真实 UDP 得分、自动重连，以及赛后菜单不断线、重新开始请求和退出房间返回联机页。两者都不需要 OpenXR 头显，可单独运行：
+
+```sh
+python3 tests/run_tests.py --fps 90 --suite online_test --suite online_main_test \
+  --suite online_physics_test --suite online_fault_test --suite online_bot_test
+```
+
+[物理联机回归](online_physics_test.gd) 走真实自由手抛球、Rust 拍球碰撞、自然台面接触到得分，检查主球持续预测、发球超时重置与 ACK 后的 PingBall。[网络故障回归](online_fault_test.gd) 用可注入丢失/重排的 UDP relay 和双向 UDP 代理，检查首个 ROOM/HIT/ACK 丢失、重复乱序、序号回绕、伪造快照、旧回合、畸形消息、压缩语音队列、自适应抖动缓冲及真实音频生成器的容量取整/连续播放、完整路径 RTT、仅心跳空闲、静默断网、连续重连失败及宽限期到期。[模拟对手联机回归](online_bot_test.gd) 启动真实 [online_bot.tscn](../scenes/online_bot.tscn) 无头对手与玩家联机栈，覆盖中继地址解析、建房、AI 物理发球、真实人拍回球、`--join` 轮询入房、房主赛制同步、`--latency-ms` 延迟代理与 RTT、GAME_OVER 后立即回收以及连续第二场加入。故障套件以 `--max-fps` 按墙钟运行，不能用加速的 `--fixed-fps` 代替；Python 和 PowerShell 入口都包含这五个联机套件。
+
+### 双进程真实网络 E2E
+
+[online_two_bot_e2e.py](online_two_bot_e2e.py) 不只在一个 Godot 进程内模拟两名玩家：它启动一个真实 Node.js 中继和两个独立 Godot bot 进程，两个 bot 通过本机回环 UDP 完成建房/加入、发球、球权切换、得分、赛后和重连。每个 bot 都用进程内 UDP 代理注入网络条件，并可用 `--bot-fps=90` 按真实帧率运行。
+
+```sh
+python3 tests/online_two_bot_e2e.py
+python3 tests/online_two_bot_e2e.py --scenario latency_jitter --scenario outage_reconnect
+```
+
+默认场景：
+
+| 场景 | 注入条件 |
+| --- | --- |
+| `clean` | 无额外网络条件，两侧 AI 完整对打（固定步长控制场景） |
+| `latency_jitter` | 双向 RTT 120/80 ms，抖动 ±40/±60 ms |
+| `loss_duplicate` | 4% 丢包、2% 重复、抖动 ±30/±50 ms |
+| `loss_heavy` | 12% 丢包、3% 重复、抖动 ±60/±80 ms |
+| `outage_reconnect` | 开局后 5 s 完全断网 6 s，检查 token 重连与 PAUSED 恢复 |
+| `outage_expired` | 断网超过 45 s 宽限期，检查失败方退出与对手 FORFEIT 获胜 |
+| `join_race` | 加入方先于建房方启动，必须走房间不存在重试 |
+| `latency_extreme` | 单侧 RTT 300 ms、抖动 ±80 ms |
+| `rematch` | GAME_OVER 后双方请求同房间重新开始，跑满两场 |
+| `visual_state` | 球体网格/可见性/运动、双方球拍位姿与跨客户端镜像误差 |
+| `voice_audio` | 440 Hz 合成音经真实 relay、ADPCM、FEC 和丢包/抖动后解码，校验队列与 SNR |
+
+网络故障场景把弱侧 bot 设为 `--idle-returns`（仍会发球，但不接对手回球），避免两名高水平 AI 在真实 90 Hz 下无限对拉；这不改变中继、球权、计分、重连和心跳路径。`clean` 保留双方完整 AI 对打作为控制组。
+
+视觉检查来自 bot 每 100 ms 输出的 `ONLINE_BOT_VISUAL`：球根节点可见时网格必须可见且 alpha 正常，活动球必须在房间范围内持续运动；两侧球拍必须存在有限位姿并位于各自半场。`visual_state` 还按同一 Unix 墙钟对齐两个进程，校验发送方球拍镜像到接收方代理的误差，以及发球持球锚点的一致性。语音场景由发送方用 `--voice-send` 注入 440 Hz PCM，经生产 `OnlineVoice` 的 ADPCM/FEC 发送，接收方用 `--voice-recv` 解码并计算相对参考波形的 SNR；同时校验收发计数和解码队列。
+
+结果写入 `tests/results/e2e-two-bot/<时间>/summary.md`，每个场景的进程日志、`ONLINE_BOT_VISUAL` 采样、`summary.json` 中的视觉/语音指标和 relay 日志同目录保存。
+
+故障注入细节、跨进程 wall clock、实时帧率/让球取舍、视觉与合成语音校验方法、扩展场景步骤和常见坑见 [docs/online-e2e-testing.md](../docs/online-e2e-testing.md)。
+
+生产中继是 Node.js 24 服务（[relay/](../relay/)：TypeScript 源码 + Biome 校验，编译到 `relay/dist/`）。[relay_node_test.py](relay_node_test.py) 启动该服务并用真实客户端验证 CREATE/JOIN、MATCH 广播、PING/PONG、双向转发与 LEAVE，需要本机有 `node` 与 `godot`：
+
+```sh
+# 中继自身的类型/风格校验（TypeScript strict + Biome）
+(cd relay && npm ci && npm run verify)
+
+# 与真实客户端的互通
+python3 tests/relay_node_test.py
+```
+
 [AI 回归](ai_test.gd)覆盖六档喂球/进攻策略、反应与预测预算、运动限速、整拍桌面净空、真实旋转、打乱的发球类型与连续起点/速度变化、旋转回退偏置、出界球实体避让、低位准备和过期挥拍、复合旋转、历史擦网、连续回合和实际拍面/拍速；另回放 PICO 实机两条强旋转发球，要求入门和普通用实际球拍合法接回，并验证专业的跨分高级技术频率低于大师。[菜单流程](menu_flow_test.gd)覆盖六档循环、开局应用、活球擦网静默不弹窗、双方发球触网在落定后的合法 LET/二跳/未先落本方/未过网/接发方提前触球判定，以及准备、恢复、无计划、得分停顿与赛末的真实球拍反弹且不重复计分。算法与边界见 [AI 说明](../docs/ai.md)。[native_performance_probe.gd](native_performance_probe.gd)保留简单击球对照入口，另记录六档求解、流式拦截与每步四候选发球搜索的耗时分布。
 
 [本轮 PICO 短球与己方落台输入](fixtures/pico_ai_short_and_own_half.json) 保存两条业余短球与一条最高档来球的完整碰撞步后球心状态。AI 套件逐档用真实球拍回放，并对最高档检查预期落台不触发临近挥拍时换面；Rust 单测检查短球接触点仍有可行回球，以及上刷入拍全程的台面净空。夹具中的起点取 `collision_tick.gameplay_after`，不能将接触事件的表面接触点当作球心。
@@ -79,6 +131,15 @@ NATIVE_PHYSICS_CLI="$PWD/rust/target/release/physics-calibrate" \
 [measured_calibration_test.py](measured_calibration_test.py) 检查训练不读取 test 位置、前缀与评分分离、分割稳定性、接触源保留、跟踪缺口、接触缓冲、PMC 塑料球单位和非负 CD 尾部。该回归使用合成小样本，不要求完整本地数据；接触缓冲用例需要 h5py。上方 `NATIVE_PHYSICS_CLI` 环境变量启用完整轨迹的 Python/Rust 内核一致性检查（绝对容差 `1e-10`）；省略时该项会跳过。`--require-data` 则要求正式验证确实读取 AIMY/TT3D，数据或依赖缺失直接失败。
 
 这些公开数据此前已用于开发，所以 test 是可复现的内部留出，不是新采集的外部验收。当前默认 [measured-v5.json](../physics_profiles/measured-v5.json) 的中位数和尾部对比及旧声明更正见[验证报告](../docs/physics-validation-report-2026-11-04.md)。生成的 JSON、cohort manifest 和日志均属于忽略的本地产物，不提交。
+
+## 联机编解码性能对照
+
+[online_protocol_probe.gd](online_protocol_probe.gd) 在同一进程交替测量旧的每包新建缓冲/字典方式和当前复用方式。每组先预热，再采样等量的批次，输出批次 p50/p95/p99、设备、运行时和样本量；没有渲染、MSAA 或 FFR。这是桌面 CPU 微基准，只比较相同球拍包的编解码，不能据此认定完整网络处理或 XR 帧预算已经达标。运行日志保留于本地：
+
+```sh
+XDG_DATA_HOME="$PWD/tests/results/user-data" godot --headless --xr-mode off --path . \
+  --script res://tests/online_protocol_probe.gd > tests/results/online-protocol-benchmark.log 2>&1
+```
 
 ## 可选开发探针
 

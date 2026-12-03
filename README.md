@@ -11,6 +11,7 @@
 | 编辑与运行 | Godot **4.7.2 stable**；球/球拍/球网使用 Rust GDExtension，Jolt 负责球拍刚体与控制器跟踪 |
 | VR 游玩 | 支持 OpenXR 的头显、双控制器及已启动的 OpenXR runtime，例如 SteamVR、PICO Connect 或 Quest Link |
 | 自动测试 | Godot 4.7.2、PowerShell 7；常规测试不需要头显 |
+| 联机中继 | 源码运行/构建需要 Node.js 24（仓库根目录 `.nvmrc`）；发布包可生成无需 Node 的 Linux 单文件，详见[联机说明](docs/multiplayer.md) |
 | Android / PICO 构建 | 匹配版本的 Godot Android 导出模板、Android SDK、JDK、apktool、PICO OpenXR loader 与本地签名配置，详见[构建说明](docs/apk-build.md) |
 | 美术重烘焙（可选） | Blender 5.2 系列、可用的 Cycles OPTIX GPU 和原始 Blender 场景，详见[重烘焙说明](docs/rebaking.md) |
 
@@ -48,8 +49,10 @@ $godot = 'godot'
 | 挥动或转动持拍手 | 击球；拍速、拍面角度和切向刷动共同影响出球及旋转 |
 | 左手柄摇杆 | 平面移动 |
 | 右手柄摇杆 | 连续水平转向与俯仰 |
-| A / B / X / Y 或 Menu / Select | 暂停 / 恢复比赛 |
-| 暂停菜单“重新开始” | 应用所选赛制、AI 难度与常用手，重置整场比赛 |
+| A / B / X / Y 或 Menu / Select | 暂停 / 恢复比赛；联机赛后打开赛后菜单 |
+| 暂停菜单“重新开始” | 单机时应用所选赛制、AI 难度与常用手，重置整场比赛 |
+| 一级菜单“退出游戏” | 关闭游戏 |
+| 联机赛后“重新开始 / 退出房间” | 双方确认后在同一房间开新一场，或断开房间返回联机菜单 |
 
 菜单开始或恢复后，需要先松开自由手按键，再次按下才能召球，避免菜单点击误触发球。正常回合中不能召球。
 
@@ -63,6 +66,35 @@ AI 提供 **入门、普通、业余、专业、大师、不可战胜** 六档�
 
 提供 30 cm / 100 cm 落球、上旋、下旋、侧旋、连续喂球与发球练习。A / X 切换模式，Trigger 发射，Grip / B / Y 重置；发球练习使用自由手召球与抛球。训练场同样需要头显。
 
+## 联机对战
+
+主菜单可选择 `单人游戏` 或 `联机游戏`。联机模式通过 **纯 UDP 中继** 连接两名玩家，
+中继用 **Node.js** 实现（零依赖、无需证书）：服务器权威比分/发球权，客户端保持接球方
+本地球权；支持断线重连、PingBall 延迟双球和 ADPCM 压缩语音（带 FEC 与抖动缓冲）。正式构建默认中继为
+`49.235.191.8:31234`（UDP），可用 `online.json` 覆盖；中继启动、房间号和配置见
+[联机说明](docs/multiplayer.md)。**流量未加密**，请只在可信网络中开放端口。
+
+```sh
+# 在可被两台设备访问的机器上启动中继（Node.js 24，首次先编译 TypeScript）
+cd relay && npm ci && npm run build && cd ..
+node relay/dist/server.js --port=31234 --bind=0.0.0.0
+
+# 发布用：生成不依赖 Node.js 的 Linux 单文件
+cd relay && npm ci && npm run build:sea && cd ..
+./dist/pingpong-relay-linux-x64 --port=31234 --bind=0.0.0.0
+
+# 只有一台头显时，一条命令启动中继 + 模拟联机对手（房间号由 relay 分配）
+godot --headless --xr-mode off --path . \
+  --scene res://scenes/online_bot.tscn -- \
+  --with-relay --bind=0.0.0.0 --port=31234 \
+  --create --difficulty=4
+```
+
+PICO 头显可用 `python3 tools/deploy_pico_online.py --relay <IP>:31234` 一键通过 ADB 写入
+`online.json`。服务器在断线后保留 45 秒重连窗口；联机菜单可设置 PingBall 自动/开/关和
+语音开关。systemd 云部署与单头显模拟对打完整说明见 [联机说明](docs/multiplayer.md)。
+当前仍未包含加密、匹配、排位、P2P 直连和完整反作弊。
+
 ## 自动验证
 
 首次执行前先完成资源导入，再运行：
@@ -73,6 +105,9 @@ AI 提供 **入门、普通、业余、专业、大师、不可战胜** 六档�
 
 # 按三个显示帧率验证；物理步频保持项目设置的 180 Hz。
 ./tests/run_tests.ps1 -Godot $godot -RenderFps 72,90,120
+
+# 双进程真实网络 E2E（一个 relay + 两个 bot，注入延迟/抖动/丢包/断网）
+python3 tests/online_two_bot_e2e.py
 ```
 
 测试入口会检查结果标记、检查数、失败数、进程退出状态和脚本 / 引擎诊断。输出写入被 Git 忽略的 `tests/results/`，不会覆盖玩家调试日志。其他诊断及 Python 测试见[测试说明](tests/README.md)。
@@ -85,7 +120,7 @@ AI 提供 **入门、普通、业余、专业、大师、不可战胜** 六档�
 ping-pong-vr/
 ├── assets/                 # 模型、纹理、图集、音频、字体与材质
 ├── scenes/                 # 主场景与已序列化的静态球馆
-├── scripts/                # 游戏、XR、物理、AI、UI 与运行时优化
+├── scripts/                # 游戏、XR、物理、AI、UI、联机与运行时优化
 ├── shaders/                # 球网金属反射 shader
 ├── tests/
 │   ├── fixtures/           # 受版本管理的固定输入（例如相机机位）
@@ -102,11 +137,12 @@ ping-pong-vr/
 
 | 模块 | 职责 |
 | --- | --- |
-| [main.gd](scripts/main.gd) | OpenXR 初始化、场景组装与事件连接 |
+| [main.gd](scripts/main.gd) | OpenXR 初始化、单机/联机入口、场景组装与事件连接 |
 | [human_player.gd](scripts/human_player.gd) / [paddle.gd](scripts/paddle.gd) | 控制器挂载、召球 / 抛球、追踪及球拍刚体 |
 | [ball.gd](scripts/ball.gd) / [game_constants.gd](scripts/game_constants.gd) | 球的空气动力、碰撞与共享胶皮接触模型 |
 | [ai_player.gd](scripts/ai_player.gd) / [trajectory.gd](scripts/trajectory.gd) | AI 拦截规划、挥拍与轨迹预测 |
-| [match_controller.gd](scripts/match_controller.gd) | 比赛阶段、发球、计分与胜负规则 |
+| [scripts/online/](scripts/online/) | UDP relay、联机会话、球权/比分同步与远端球拍代理 |
+| [match_controller.gd](scripts/match_controller.gd) | 单机比赛阶段、发球、计分与胜负规则 |
 | [room_builder.gd](scripts/room_builder.gd) / [soft_net.gd](scripts/soft_net.gd) | 静态球馆组装与球网变形 |
 | [cycles_static_batching.gd](scripts/cycles_static_batching.gd) | 按当前几何、UV2 和材质生成静态批次 |
 
@@ -122,6 +158,7 @@ ping-pong-vr/
 - [性能与维护](docs/performance.md)：静态合批、背面剔除与验证边界。
 - [实测物理数据](docs/physics-measurements.md)：真实乒乓球数据来源、气动/台面/胶皮参数换算与验证边界。
 - [物理验证报告](docs/physics-validation-report-2026-11-04.md)：当前 `measured-v5` 的数据对照、内部留出指标、v4 声明更正与剩余缺口。
+- [联机对战](docs/multiplayer.md)：中继启动、房间号、客户端配置、协议与测试。
 - [原生物理与校准](docs/native-physics.md)：Rust 后端、profile 选择与回归命令。
 - [球网提示文本](docs/net-notice-texts.md)：界面文字、时机与颜色。
 
