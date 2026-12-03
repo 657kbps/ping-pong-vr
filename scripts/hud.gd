@@ -23,6 +23,7 @@ var _notice_persistent := false
 var _showing_reason := false
 var _last_status_text := ""
 var _last_sub_text := ""
+var _sub_suffix := ""
 var _last_status_color := NOTICE_COLOR
 var _player_score := 0
 var _ai_score := 0
@@ -30,6 +31,7 @@ var _player_games := 0
 var _ai_games := 0
 var _games_to_win := 1
 var _score_visible := true
+var _scoreboard_visible := true
 var _lab_mode := false
 var _header := ""
 var _pulse_tween: Tween
@@ -64,6 +66,14 @@ func set_score_visible(value: bool) -> void:
 		_score_label.visible = value
 		_match_label.visible = value
 		_format_label.visible = value
+	if is_instance_valid(_world_board):
+		_world_board.visible = value and _scoreboard_visible
+
+
+func set_scoreboard_visible(value: bool) -> void:
+	_scoreboard_visible = value
+	if is_instance_valid(_world_board):
+		_world_board.visible = value and _score_visible
 
 
 func set_header(text_value: String) -> void:
@@ -76,10 +86,38 @@ func set_lab_mode() -> void:
 	_refresh_scores()
 
 
+func show_status(main_text: String, sub_text: String,
+		color: Color = NOTICE_COLOR, duration: float = 0.0) -> void:
+	# Online lobby/connection notices have no separate panel; show both lines
+	# above the net. Match play uses set_status/show_reason like single-player.
+	set_status(main_text, sub_text, color)
+	show_reason(main_text, duration, color)
+	if is_instance_valid(_sub_label):
+		_sub_label.text = _compose_sub_text()
+
+
+func set_sub_status(text_value: String) -> void:
+	# Low-priority extra metric (for example RTT). Append it instead of
+	# replacing the current room code or serve prompt.
+	if is_instance_valid(_sub_label) and _notice_root.visible:
+		_sub_suffix = text_value
+		_sub_label.text = _compose_sub_text()
+
+
+func _compose_sub_text() -> String:
+	var base := _localize_legacy(_last_sub_text)
+	if _sub_suffix.is_empty():
+		return base
+	if base.is_empty():
+		return _sub_suffix
+	return "%s · %s" % [base, _sub_suffix]
+
+
 func set_status(main_text: String, sub_text: String, color: Color = NOTICE_COLOR) -> void:
 	# Preserve raw values: the lab, logger and pause snapshots read them back.
 	_last_status_text = main_text
 	_last_sub_text = sub_text
+	_sub_suffix = ""
 	_last_status_color = color
 	if main_text.to_upper() == "PAUSED" or main_text == "暂停":
 		show_reason("暂停", 0.0, color)
@@ -87,7 +125,7 @@ func set_status(main_text: String, sub_text: String, color: Color = NOTICE_COLOR
 		# Lab statistics are useful, but belong above the net, never on the wall.
 		_status_label.text = _localize_legacy(main_text)
 		_status_label.modulate = color
-		_sub_label.text = _localize_legacy(sub_text)
+		_sub_label.text = _compose_sub_text()
 		_notice_root.visible = true
 		_notice_timer = 0.35
 	# Ordinary rally/serve statuses are deliberately only remembered. The
@@ -126,6 +164,7 @@ func clear_notice() -> void:
 	_notice_persistent = false
 	_showing_reason = false
 	_notice_timer = 0.0
+	_sub_suffix = ""
 	if is_instance_valid(_notice_root):
 		_notice_root.visible = false
 		_status_label.text = ""

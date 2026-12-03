@@ -35,7 +35,7 @@ def setting(text, section, key, value):
 
 
 def obfuscate(stage, engine_names):
-    scripts = list((stage / "scripts").glob("*.gd")) + list((stage / "tests").glob("*.gd"))
+    scripts = list((stage / "scripts").rglob("*.gd")) + list((stage / "tests").rglob("*.gd"))
     sources = {p: p.read_text(encoding="utf-8") for p in scripts}
     reserved = set(engine_names) | CALLBACKS
     declared = set()

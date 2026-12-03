@@ -11,6 +11,50 @@ func _check(condition: bool, message: String) -> void:
 		_failures += 1
 		printerr("FAIL: ", message)
 
+
+func _find_action(menu, action: String) -> Array:
+	var result: Array = []
+	for index in range(menu._buttons.size()):
+		if str(menu._buttons[index].get("action", "")) == action:
+			result.append(index)
+	return result
+
+
+func _find_button(menu, action: String, room: int = -1) -> int:
+	for index in range(menu._buttons.size()):
+		var button: Dictionary = menu._buttons[index]
+		if str(button.get("action", "")) != action:
+			continue
+		if room >= 0 and int(button.get("room", 0)) != room:
+			continue
+		return index
+	return -1
+
+
+func _count_lock_icons(node: Node) -> int:
+	var count := 1 if node.name == "PasswordLock" else 0
+	for child in node.get_children():
+		count += _count_lock_icons(child)
+	return count
+
+
+func _max_control_plane_offset(root: Node) -> float:
+	var max_offset := 0.0
+	var stack: Array = []
+	for child in root.get_children():
+		stack.append({"node": child, "z": 0.0})
+	while not stack.is_empty():
+		var item: Dictionary = stack.pop_back()
+		var node: Node = item["node"]
+		var z: float = item["z"]
+		if node is Node3D:
+			z += (node as Node3D).position.z
+		if node is GeometryInstance3D:
+			max_offset = maxf(max_offset, absf(z))
+		for child in node.get_children():
+			stack.append({"node": child, "z": z})
+	return max_offset
+
 func _test_scoring_strokes(game) -> void:
 	var rules: MatchController = game._match
 	var ball: PingPongBall = game._ball
@@ -51,6 +95,7 @@ func _ready() -> void:
 	var hud: GameHUD = game._hud
 	var ball: PingPongBall = game._ball
 	var menu = game._menu
+	menu.set_relay_endpoint("127.0.0.1:1")
 	human.set_physics_process(false)
 	match_controller.set_process(false)
 	menu.set_process(false)
@@ -58,13 +103,189 @@ func _ready() -> void:
 	_check(menu.visible and menu.get_hand_name() == "right", "menu defaults to right hand")
 	_check(menu.get_games_to_win() == 1 and menu.get_difficulty_level() == 2, "menu defaults to one game and normal AI option")
 	_check(not hud._score_label.visible and not hud._match_label.visible, "wall text is hidden before start")
-	_check(hud._world_board.visible and hud._world_board.position.x > 5.8, "wall panel stays mounted before start")
+	_check(is_instance_valid(hud._world_board) and not hud._world_board.visible
+			and hud._world_board.position.x > 5.8, "wall panel stays mounted and hidden before start")
 	_check(not human.paddle.visible and not game._ai.paddle.visible, "both paddles start hidden")
 	_check(not human._serve_indicator.visible, "setup has no serve instruction or rings")
 	_check(human.paddle.freeze and not human.paddle.collision_enabled, "setup disables paddle physics")
 	human._process_serve_input(true, Vector3(-1.7, 1.2, 0.0))
 	match_controller._begin_serve()
 	_check(not ball.visible and not ball.grabbed and not ball.simulation_enabled, "setup rejects serve and ball simulation")
+
+	# The floating panel starts on the mode page. Online is a sibling page;
+	# create and join share one page behind a top tab switcher.
+	_check(menu.get_page() == GameMenu.Page.MODE, "menu starts on single/online mode page")
+	_check(menu.scale.x < 0.95 and menu.scale.y < 0.95, "menu is scaled down overall")
+	var mode_panel := menu._mode_page.get_node("ModePanel") as MeshInstance3D
+	var panel_color: Color = (mode_panel.material_override as ShaderMaterial).get_shader_parameter("color")
+	_check(panel_color.get_luminance() > 0.12 and panel_color.get_luminance() < 0.45,
+			"menu panel uses a neutral gray background")
+	var mode_button_color: Color = (menu._buttons[0]["material"] as ShaderMaterial).get_shader_parameter("color")
+	_check(mode_button_color.get_luminance() > panel_color.get_luminance(),
+			"menu buttons use a lighter gray at rest")
+	var panel_priority := (mode_panel.material_override as ShaderMaterial).render_priority
+	var button_priority := (menu._buttons[0]["material"] as ShaderMaterial).render_priority
+	var label_priority: int = (menu._buttons[0]["label"] as Label3D).render_priority
+	_check(panel_priority < button_priority and button_priority < label_priority,
+			"page paint order is render-priority only")
+	_check(is_zero_approx(GameMenu.HIT_PLANE_Z), "menu hit testing uses the coplanar control plane")
+	var quit_label: Label3D = menu._buttons[GameMenu.MODE_QUIT_BUTTON]["label"]
+	var single_label: Label3D = menu._buttons[0]["label"]
+	_check(quit_label.font_size == single_label.font_size,
+			"quit button text matches the other mode buttons")
+	menu._hovered[0] = 0
+	menu._hovered[1] = -1
+	menu._refresh_hover()
+	var hovered_button_color: Color = (menu._buttons[0]["material"] as ShaderMaterial).get_shader_parameter("color")
+	_check(hovered_button_color.b > hovered_button_color.r,
+			"menu buttons turn blue when hovered")
+	menu._hovered[0] = -1
+	menu._hovered[1] = -1
+	menu._refresh_hover()
+	_check(menu._buttons[0]["node"].mesh is QuadMesh,
+			"menu buttons are flat quads without extruded thickness")
+	_check(menu._buttons.size() == 3, "mode page exposes single, online and quit entries")
+	_check(menu._buttons[GameMenu.MODE_QUIT_BUTTON]["caption"] == "退出游戏",
+			"mode page exposes the quit-game action")
+	menu._activate_button(1)
+	_check(menu.get_page() == GameMenu.Page.ONLINE, "online button opens online settings")
+	_check(menu.get_online_tab() == GameMenu.OnlineTab.CREATE,
+			"online page opens on the create-room tab")
+	_check(_find_button(menu, "online_tab_join") >= 0
+			and _find_button(menu, "online_tab_create") >= 0,
+			"online page exposes create and join tabs at the top")
+	var tab_index := _find_button(menu, "online_tab_create")
+	var other_tab_index := _find_button(menu, "online_tab_join")
+	var tab_color: Color = (menu._buttons[tab_index]["material"] as ShaderMaterial).get_shader_parameter("color")
+	var other_tab_color: Color = (menu._buttons[other_tab_index]["material"] as ShaderMaterial).get_shader_parameter("color")
+	_check(tab_color.b > tab_color.r + 0.15, "selected tab starts blue")
+	_check(other_tab_color.is_equal_approx(GameMenu.COLOR_TRACK),
+			"unselected tab has a transparent (track-colored) background")
+	menu._hovered[0] = tab_index
+	menu._refresh_hover()
+	var hovered_tab_color: Color = (menu._buttons[tab_index]["material"] as ShaderMaterial).get_shader_parameter("color")
+	_check(hovered_tab_color.b > tab_color.b, "selected tab brightens on hover")
+	menu._hovered[0] = other_tab_index
+	menu._refresh_hover()
+	var hovered_other_tab: Color = (menu._buttons[other_tab_index]["material"] as ShaderMaterial).get_shader_parameter("color")
+	_check(not (hovered_other_tab.b > hovered_other_tab.r + 0.15)
+			and hovered_other_tab.get_luminance() > other_tab_color.get_luminance(),
+			"unselected tab uses a gray background on hover")
+	menu._hovered[0] = -1
+	menu._hovered[1] = -1
+	menu._refresh_hover()
+	_check(_find_button(menu, "create_room") >= 0
+			and _find_button(menu, "edit_password") >= 0,
+			"create tab exposes a password option and create action")
+	var edit_index := _find_button(menu, "edit_password")
+	var edit_bounds: Rect2 = menu._buttons[edit_index]["bounds"]
+	_check(absf(edit_bounds.get_center().x - 0.11) < 0.001
+			and absf(edit_bounds.size.x - 0.70) < 0.001,
+			"password field aligns with the full option control width")
+	var prev_index := -1
+	for index in range(menu._buttons.size()):
+		if str(menu._buttons[index]["node"].name) == "Prev0":
+			prev_index = index
+			break
+	_check(prev_index >= 0, "option arrow button exists")
+	var prev_mat: ShaderMaterial = menu._buttons[prev_index]["material"]
+	var prev_size: Vector2 = prev_mat.get_shader_parameter("rect_size")
+	var prev_radius: float = prev_mat.get_shader_parameter("radius")
+	_check(is_equal_approx(prev_size.x, prev_size.y) and prev_radius >= prev_size.x * 0.49,
+			"option arrows use a circular container")
+	_check(_find_action(menu, "join_room").is_empty(),
+			"create tab does not show the join room list")
+	# The menu is owned by main; detach its real online handlers so exercising
+	# the create/join actions cannot start a relay session during this test.
+	menu.online_host_requested.disconnect(game._on_online_host_requested)
+	menu.online_join_requested.disconnect(game._on_online_join_requested)
+	var host_events: Array = []
+	menu.online_host_requested.connect(func(wins: int, hand: String, password: String):
+		host_events.append({"wins": wins, "hand": hand, "password": password}))
+	menu.set_room_password("8888")
+	_check(menu.get_room_password() == "8888", "create tab stores an optional password")
+	menu._activate_button(_find_button(menu, "create_room"))
+	_check(host_events.size() == 1 and host_events[0]["password"] == "8888",
+			"create action sends the room password to main")
+	menu.show_menu(false, GameMenu.Page.ONLINE)
+	menu.set_room_list([
+		{"code": 6543, "has_password": false, "players": 1},
+		{"code": 7777, "has_password": true, "players": 1},
+	])
+	menu.set_online_tab(GameMenu.OnlineTab.JOIN)
+	_check(menu.get_online_tab() == GameMenu.OnlineTab.JOIN,
+			"join tab can be selected from the tab switcher")
+	_check(_find_action(menu, "join_room").size() == 2,
+			"join tab renders one row per relay room")
+	_check(_count_lock_icons(menu._online_join_root) == 1, "password rooms show a lock icon")
+	for page_root in [menu._mode_page, menu._single_page, menu._online_page,
+			menu._online_result_page]:
+		_check(_max_control_plane_offset(page_root) < 0.000001,
+				"%s controls share one physical plane" % page_root.name)
+	_check(_max_control_plane_offset(menu._password_modal) < 0.000001,
+			"password dialog controls share one local plane")
+	var join_events: Array = []
+	menu.online_join_requested.connect(func(wins: int, hand: String, room: int, password: String):
+		join_events.append({"wins": wins, "hand": hand, "room": room, "password": password}))
+	menu._activate_button(_find_button(menu, "join_room", 6543))
+	_check(join_events.size() == 1 and join_events[0]["room"] == 6543
+			and join_events[0]["password"] == "",
+			"open rooms join without a password prompt")
+	menu.show_menu(false, GameMenu.Page.ONLINE)
+	menu.set_online_tab(GameMenu.OnlineTab.JOIN)
+	menu._activate_button(_find_button(menu, "join_room", 7777))
+	_check(menu.is_password_input_visible(), "password room opens the password dialog")
+	var backdrop = menu._password_modal.get_node("PasswordBackdrop")
+	var backdrop_color: Color = (backdrop.material_override as ShaderMaterial).get_shader_parameter("color")
+	_check(backdrop_color.a > 0.99 and backdrop_color.get_luminance() > 0.12,
+			"password dialog has an opaque gray backdrop")
+	_check(menu._password_modal.position.z > 0.05,
+			"password dialog backdrop is in front of page controls")
+	menu.submit_password_for_test("2468")
+	_check(join_events.size() == 2 and join_events[1]["room"] == 7777
+			and join_events[1]["password"] == "2468",
+			"password dialog joins the protected room with the entered password")
+	# Create-room password edits are transactional: cancel restores the previous
+	# value, confirm commits the draft.
+	menu.set_room_password("1234")
+	menu.show_menu(false, GameMenu.Page.ONLINE)
+	menu.set_online_tab(GameMenu.OnlineTab.CREATE)
+	menu._activate_button(_find_button(menu, "edit_password"))
+	menu._on_password_text_changed("secret")
+	menu._close_password_input("cancel")
+	_check(menu.get_room_password() == "1234", "cancelling the create password keeps the previous value")
+	menu._activate_button(_find_button(menu, "edit_password"))
+	menu.submit_password_for_test("2468")
+	_check(menu.get_room_password() == "2468", "confirming the create password commits the typed value")
+	menu.set_room_password("")
+	menu.show_menu(false, GameMenu.Page.ONLINE)
+	menu._activate_button(_find_button(menu, "online_back"))
+	_check(menu.get_page() == GameMenu.Page.MODE, "online back returns to mode page")
+	var restart_events := [0]
+	var leave_room_events := [0]
+	menu.online_restart_requested.connect(func(): restart_events[0] += 1)
+	menu.online_leave_room_requested.connect(func(): leave_room_events[0] += 1)
+	menu.show_menu(false, GameMenu.Page.ONLINE_RESULT)
+	_check(menu.get_page() == GameMenu.Page.ONLINE_RESULT and menu._buttons.size() == 2,
+			"post-match menu exposes only restart and leave-room actions")
+	_check(menu._buttons[GameMenu.ONLINE_RESTART_BUTTON]["caption"] == "重新开始"
+			and menu._buttons[GameMenu.ONLINE_LEAVE_ROOM_BUTTON]["caption"] == "退出房间",
+			"post-match actions use the requested labels")
+	menu._activate_button(GameMenu.ONLINE_RESTART_BUTTON)
+	_check(restart_events[0] == 1 and not menu.visible,
+			"restart action emits its request and closes the menu")
+	menu.show_menu(false, GameMenu.Page.ONLINE_RESULT)
+	menu._activate_button(GameMenu.ONLINE_LEAVE_ROOM_BUTTON)
+	_check(leave_room_events[0] == 1 and not menu.visible,
+			"leave-room action emits its request and closes the menu")
+	menu.show_menu(false, GameMenu.Page.MODE)
+	menu._activate_button(0)
+	_check(menu.get_page() == GameMenu.Page.SINGLE, "single button opens single-player settings")
+	_check(menu._start_label.text == "开始游戏", "single page keeps start action")
+	menu._activate_button(7)
+	_check(menu.get_page() == GameMenu.Page.MODE, "single back returns to mode page")
+	menu._activate_button(0)
+	_check(menu.get_page() == GameMenu.Page.SINGLE, "single page can be reopened")
 
 	var ai_level: int = game._ai.get_difficulty()
 	var button_center: Vector2 = menu._buttons[1]["bounds"].get_center()
