@@ -35,7 +35,12 @@ $suites = @(
     @{ Scene = "native_ball_test"; Script = $true; Result = "NATIVE BALL TEST RESULT" },
     @{ Scene = "net_render_test"; Script = $true; Result = "NET RENDER TEST RESULT" },
     @{ Scene = "net_contact_test"; Script = $true; Result = "NET CONTACT TEST RESULT" },
-    @{ Scene = "collision_capture_test"; Script = $true; Result = "COLLISION CAPTURE TEST RESULT" }
+    @{ Scene = "collision_capture_test"; Script = $true; Result = "COLLISION CAPTURE TEST RESULT" },
+    @{ Scene = "online_test"; Script = $true; Result = "ONLINE TEST RESULT" },
+    @{ Scene = "online_main_test"; Script = $true; Result = "ONLINE MAIN TEST RESULT" },
+    @{ Scene = "online_physics_test"; Script = $true; Result = "ONLINE PHYSICS TEST RESULT" },
+    @{ Scene = "online_fault_test"; Script = $true; Realtime = $true; Result = "ONLINE FAULT TEST RESULT" },
+    @{ Scene = "online_bot_test"; Script = $true; Result = "ONLINE BOT TEST RESULT" }
 )
 foreach ($fps in $RenderFps) {
     foreach ($suite in $suites) {
@@ -45,11 +50,12 @@ foreach ($fps in $RenderFps) {
         $enginePath = Join-Path $logDir "$name.engine.log"
         $entryFlag = if ($suite.Script) { "--script" } else { "--scene" }
         $extension = if ($suite.Script) { "gd" } else { "tscn" }
+        $pacing = if ($suite.Realtime) { "--max-fps" } else { "--fixed-fps" }
         $arguments = @(
             '--headless', '--xr-mode', 'off', '--debug',
             '--path', ('"{0}"' -f $ProjectPath),
             '--log-file', ('"{0}"' -f $enginePath),
-            '--fixed-fps', "$fps", $entryFlag, "res://tests/$($suite.Scene).$extension",
+            $pacing, "$fps", $entryFlag, "res://tests/$($suite.Scene).$extension",
             '--', '--no-debug-log'
         )
         Write-Host "Running $name" -ForegroundColor Cyan
