@@ -106,16 +106,18 @@ func _run() -> void:
 	var second_mesh := second._visual_root.find_child(Paddle.PADDLE_MODEL_MESH, true, false) as MeshInstance3D
 	_check(first_mesh.mesh != second_mesh.mesh and first_mesh.mesh != source_mesh,
 			"Paddles retain independent runtime meshes without replacing the imported asset")
+	_check(first_mesh.lod_bias == Paddle.PADDLE_LOD_BIAS and second_mesh.lod_bias == Paddle.PADDLE_LOD_BIAS,
+			"Paddles keep the authored rubber silhouette instead of dropping to coarse XR LODs")
 	_check(source_mesh.has_meta("cycles_can_cull_back") and bool(source_mesh.get_meta("cycles_can_cull_back", false)),
 			"The current closed outward imported paddle passes the cached conservative culling guard")
 	_check(bool(first_mesh.get_meta("paddle_backface_culling", false))
 			and bool(second_mesh.get_meta("paddle_backface_culling", false))
 			and bool(first_mesh.mesh.get_meta("paddle_backface_culling", false)),
 			"Both bat instances expose the source classification for device probes")
-	_check(int(first_mesh.get_meta("paddle_vertex_lit_surfaces", 0)) == 7
-			and int(second_mesh.get_meta("paddle_vertex_lit_surfaces", 0)) == 7
-			and int(first_mesh.mesh.get_meta("paddle_vertex_lit_surfaces", 0)) == 7,
-			"Device probes report seven optimized surfaces on each imported bat")
+	_check(int(first_mesh.get_meta("paddle_vertex_lit_surfaces", 0)) == 4
+			and int(second_mesh.get_meta("paddle_vertex_lit_surfaces", 0)) == 4
+			and int(first_mesh.mesh.get_meta("paddle_vertex_lit_surfaces", 0)) == 4,
+			"Device probes report four optimized rubber surfaces on each imported bat")
 	_check(first_mesh.mesh.get_surface_count() == source_mesh.get_surface_count()
 			and second_mesh.mesh.get_surface_count() == source_mesh.get_surface_count(),
 			"Both paddles preserve all imported material surfaces")
@@ -143,14 +145,23 @@ func _run() -> void:
 				and material.normal_scale == authored.normal_scale
 				and material.uv1_scale == authored.uv1_scale and material.uv1_offset == authored.uv1_offset,
 				"Culling preserves imported surface colours, wood texture mapping and normal detail")
-		if surface <= Paddle.BACK_RUBBER_SURFACE:
+		if surface <= 2:
+			_check(authored.albedo_texture != null and authored.normal_enabled
+					and authored.normal_texture != null,
+					"All three blade wood layers carry baked albedo and normal textures")
+			_check(material.shading_mode == authored.shading_mode
+					and other.shading_mode == authored.shading_mode
+					and material.specular_mode == authored.specular_mode
+					and other.specular_mode == authored.specular_mode,
+					"Textured blade wood layers retain authored fragment lighting")
+		elif surface <= Paddle.BACK_RUBBER_SURFACE:
 			_check(authored.albedo_texture == null and not authored.normal_enabled and authored.normal_texture == null,
-					"The seven optimized blade/rubber surfaces have no authored texture or normal detail to discard")
+					"The four rubber/sponge surfaces have no authored texture or normal detail to discard")
 			_check(material.shading_mode == BaseMaterial3D.SHADING_MODE_PER_VERTEX
 					and other.shading_mode == BaseMaterial3D.SHADING_MODE_PER_VERTEX
 					and material.specular_mode == BaseMaterial3D.SPECULAR_DISABLED
 					and other.specular_mode == BaseMaterial3D.SPECULAR_DISABLED,
-					"Both bats use measured vertex diffuse lighting without fragment specular on untextured surfaces")
+					"Both bats use measured vertex diffuse lighting without fragment specular on untextured rubber")
 		else:
 			_check(material.shading_mode == authored.shading_mode and material.specular_mode == authored.specular_mode
 					and other.shading_mode == authored.shading_mode and other.specular_mode == authored.specular_mode,

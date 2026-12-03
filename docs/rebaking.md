@@ -54,6 +54,18 @@ Linux（bash；`godot` 已在 `PATH`，否则替换为实际可执行文件路�
 godot --headless --editor --import --xr-mode off --path .
 ```
 
+## 球拍木纹烘焙
+
+球拍刀身是五层木板，Blender 源材质使用程序化 Generated 坐标木纹。当前 GLB 的三层刀身木纹和木柄木纹都是烘焙后的 PBR 纹理；修改刀身几何或木纹后，先用已有 `bake_paddle_wood.py` 完成木柄，再从该 GLB 生成刀身纹理：
+
+```bash
+blender --background /path/to/ping_pong_paddle.blend --python tools/bake_paddle_blade.py -- \
+  --input assets/models/table_tennis_paddle.glb \
+  --output .tools/paddle-export/table_tennis_paddle-blade.glb --size 512
+```
+
+脚本只替换 `Blade_Limba_Outer`、`Blade_Wenge_Layer`、`Blade_Ayous_Core` 三个 primitive 的 UV、albedo 和 normal 属性，保留其余表面、材质顺序、节点变换和已有木柄纹理。输出先检查 `.tools/paddle-export/blade-*-albedo.png` 与 `blade-*-normal.png`，确认后再替换 `assets/models/table_tennis_paddle.glb` 并重新导入。GLB 导入参数中的 `meshes/force_disable_compression` 必须保持开启，否则 Godot 对 UV 接缝顶点做独立压缩会使保守背面剔除误判。
+
 ## 球网两侧金属反射重烘焙
 
 ### 执行命令

@@ -25,7 +25,11 @@ static func _closed_outward(mesh: Mesh) -> bool:
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var vertex_remap: Array[int] = []
 		for point in vertices:
-			var key := Vector3i(roundi(point.x * 1000000.0), roundi(point.y * 1000000.0), roundi(point.z * 1000000.0))
+			# Godot compresses each glTF surface independently, so coincident
+			# seam vertices can drift a few micrometres apart between surfaces.
+			# A 5 µm weld grid reunites them while staying well below the
+			# paddle's intentional 20 µm rubber-layer offsets.
+			var key := Vector3i(roundi(point.x * 200000.0), roundi(point.y * 200000.0), roundi(point.z * 200000.0))
 			if not welded.has(key):
 				welded[key] = positions.size()
 				parents.append(positions.size())

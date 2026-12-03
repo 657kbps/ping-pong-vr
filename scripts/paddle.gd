@@ -6,6 +6,11 @@ const PADDLE_CULLING := preload("res://scripts/static_mesh_culling.gd")
 const PADDLE_MODEL_MESH := "PaddleMesh"
 const FRONT_RUBBER_SURFACE := 4
 const BACK_RUBBER_SURFACE := 6
+# Godot imports up to seven generated LODs for the thin rubber shells. At the
+# low levels the rubber arc becomes a coarse polygon and exposes the blade
+# underneath at grazing angles. Keep the authored silhouette across gameplay
+# distances; one bat's full-detail mesh is only about 18k triangles.
+const PADDLE_LOD_BIAS := 64.0
 const PADDLE_SHADOW_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
@@ -429,6 +434,10 @@ func _build_visuals() -> void:
 	if paddle_mesh == null:
 		push_warning("Paddle GLB has no %s mesh" % PADDLE_MODEL_MESH)
 		return
+	# Keep the full-detail silhouette in play. The imported LOD chain is kept
+	# intact for tooling, but aggressive XR LOD selection must not turn the
+	# rubber face into a low-polygon disc or reveal the blade through it.
+	paddle_mesh.lod_bias = PADDLE_LOD_BIAS
 
 	# Duplicate the mesh and its materials per bat. This keeps each paddle's
 	# surface materials private, so rubber tuning on the player's red sheet
@@ -450,9 +459,10 @@ func _build_visuals() -> void:
 			continue
 		if cull_back:
 			material.cull_mode = BaseMaterial3D.CULL_BACK
-		# The dense untextured blade/rubber surfaces need only vertex diffuse
-		# lighting. Keep textured/normal-mapped surfaces, especially the walnut
-		# handle, on their authored fragment shader for close-up wood detail.
+		# The dense untextured rubber/sponge surfaces need only vertex diffuse
+		# lighting. Keep textured/normal-mapped surfaces, especially the baked
+		# blade wood layers and walnut handle, on their authored fragment shader
+		# for close-up wood detail.
 		if surface_index <= BACK_RUBBER_SURFACE and material.albedo_texture == null \
 				and not material.normal_enabled and material.normal_texture == null:
 			material.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
