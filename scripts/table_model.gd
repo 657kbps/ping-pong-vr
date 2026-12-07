@@ -10,9 +10,9 @@ const NET_SILVER := preload("res://assets/materials/net_silver.tres")
 
 func _ready() -> void:
 	var applied := preload("res://scripts/cycles_room_material.gd").apply_meshes(
-			self, "res://assets/lightmaps/cycles_table.exr")
+			self, "res://assets/lightmaps/cycles_table_agx.png")
 	if not applied:
-		push_error("Cycles table atlas missing or invalid: res://assets/lightmaps/cycles_table.exr")
+		push_error("Cycles table atlas missing or invalid: res://assets/lightmaps/cycles_table_agx.png")
 	_apply_net_reflections()
 
 

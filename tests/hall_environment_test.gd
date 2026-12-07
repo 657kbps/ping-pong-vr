@@ -12,7 +12,7 @@ var _failures := 0
 
 func _ready() -> void:
 	await get_tree().process_frame
-	if ResourceLoader.exists("res://assets/lightmaps/cycles_hall.exr"):
+	if ResourceLoader.exists("res://assets/lightmaps/cycles_hall_agx.png"):
 		await _test_cycles_room()
 	else:
 		await _test_hall_model()
@@ -188,7 +188,7 @@ func _test_cycles_room() -> void:
 func _check_cycles_surfaces(wrapper: Node3D, atlas_name: String, min_resolution: int) -> void:
 	var atlas_path := "res://assets/lightmaps/" + atlas_name + ".exr"
 	var display_path := "res://assets/lightmaps/" + atlas_name + "_agx.png"
-	var display_referred := ResourceLoader.exists(display_path) and not OS.get_cmdline_user_args().has("--linear-atlas")
+	var display_referred := ResourceLoader.exists(display_path) and (not ResourceLoader.exists(atlas_path) or not OS.get_cmdline_user_args().has("--linear-atlas"))
 	var expected_path := display_path if display_referred else atlas_path
 	_check(ResourceLoader.exists(expected_path), "%s atlas is importable" % atlas_name)
 	var failures := PackedStringArray()

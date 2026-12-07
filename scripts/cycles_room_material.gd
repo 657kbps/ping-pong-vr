@@ -33,8 +33,8 @@ static func _two_sided_shader(source: Shader) -> Shader:
 static func apply_meshes(wrapper: Node3D, atlas_path: String) -> bool:
 	if not ResourceLoader.exists(atlas_path):
 		return false
-	var display_path := atlas_path.get_basename() + "_agx.png"
-	var display_referred := ResourceLoader.exists(display_path) and not OS.get_cmdline_user_args().has("--linear-atlas")
+	var display_path := atlas_path if atlas_path.ends_with("_agx.png") else atlas_path.get_basename() + "_agx.png"
+	var display_referred := ResourceLoader.exists(display_path) and (atlas_path.ends_with("_agx.png") or not OS.get_cmdline_user_args().has("--linear-atlas"))
 	var atlas := load(display_path if display_referred else atlas_path) as Texture2D
 	if atlas == null:
 		return false

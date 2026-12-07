@@ -64,7 +64,7 @@ static func _build_environment(root: Node3D) -> void:
 	environment.adjustment_brightness = 1.0
 	environment.adjustment_contrast = 1.0
 	environment.adjustment_saturation = 1.0
-	if ResourceLoader.exists("res://assets/lightmaps/cycles_hall.exr"):
+	if ResourceLoader.exists("res://assets/lightmaps/cycles_hall_agx.png"):
 		# The static surfaces already carry the full Cycles radiance atlas. The
 		# daylight background is only visible through the clear window and
 		# supplies the ambient/reflection colour for the moving ball and net.

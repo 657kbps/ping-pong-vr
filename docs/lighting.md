@@ -11,9 +11,9 @@ Ping Pong VR pairs **offline Blender Cycles baking** for static geometry with **
 | Component | Implementation |
 | --- | --- |
 | Static Room Lighting | Baked in Blender Cycles to HDR atlases; rendered unshaded in Godot |
-| Hall Atlas | `assets/lightmaps/cycles_hall.exr` (4096 × 4096) |
-| Table Atlas | `assets/lightmaps/cycles_table.exr` (2048 × 2048) |
-| Runtime Display Atlases | Paired `_agx.png` display-referred atlases (default runtime path) |
+| Hall Atlas | `assets/lightmaps/cycles_hall_agx.png` (4096 × 4096, runtime AgX PNG) |
+| Table Atlas | `assets/lightmaps/cycles_table_agx.png` (2048 × 2048, runtime AgX PNG) |
+| Runtime Display Atlases | Display-referred `_agx.png` atlases (retained on `single-player`; optional `.exr` HDR sources live upstream on `main`) |
 | Environment | Daylight solid background color, Linear tonemap, Exposure 1.0, no post-grading |
 | Dynamic Lights | Two `AreaLight3D` nodes only: `WindowDaylight` and `LinearFixture` |
 | Dynamic Shadows | Lightweight contact-shadow quads on ball and paddles; real-time `AreaLight3D` shadow maps disabled |
@@ -73,10 +73,8 @@ Baking roots are `LightmapRoot` (hall) and `TableTennisTable_ROOT` (table), proc
 
 | Artifact | Purpose |
 | --- | --- |
-| `assets/lightmaps/cycles_hall.exr` | Scene-linear Rec.709 HDR radiance for the hall |
-| `assets/lightmaps/cycles_hall_agx.png` | Display-referred AgX PNG atlas (default runtime) |
-| `assets/lightmaps/cycles_table.exr` | Scene-linear HDR radiance for the table |
-| `assets/lightmaps/cycles_table_agx.png` | Display-referred AgX PNG atlas (default runtime) |
+| `assets/lightmaps/cycles_hall_agx.png` | Display-referred AgX PNG atlas (runtime) |
+| `assets/lightmaps/cycles_table_agx.png` | Display-referred AgX PNG atlas (runtime) |
 | `assets/models/ping_pong_hall_environment_lightmap_ready.glb` | Hall, doors, and fixtures with UV2 |
 | `assets/models/ping_pong_table.glb` | Table, net posts, and net geometry |
 | `tests/results/cycles-match/bake_manifest.json` | Provenance manifest (source, samples, bounces, resolution, meshes) |
@@ -93,7 +91,7 @@ Runtime RGBA8 PNGs with mipmaps occupy ~85 MiB (4096²) + ~21 MiB (2048²) ≈ 1
 
 [scripts/cycles_room_material.gd](../scripts/cycles_room_material.gd) binds atlases via `apply_meshes(wrapper, atlas_path)`:
 
-- Selects `_agx.png` when present unless `--linear-atlas` is passed; otherwise loads the `.exr`.
+- Selects `_agx.png` directly (or falls back to `.exr` when `--linear-atlas` is passed on branches that retain `.exr` sources).
 - Disables `gi_mode` (`GI_MODE_DISABLED`) and `cast_shadow` (`SHADOW_CASTING_SETTING_OFF`).
 - Assigns standard static surfaces to render layer 1 with unshaded Cycles shaders, `Net_*` parts to layer 2 (preserving `SoftNet` deformation), glass to transparent unshaded materials on layer 2, and `Hall_Light_Linear_Fixture` to dedicated unshaded diffuser/frame materials.
 - Splits `Tabletop_Play_Surface` on the PNG path into two surface overrides: the blue shell uses an AgX-matched display-referred `Color` (`source_color` uniform, avoiding `Vector3` which breaks display-space color handling on the Compatibility renderer) plus `table_sheen = 0.15` grazing highlight (`grazing^4`), while the `Tabletop_Lines_Texture` slot draws ITTF 20 mm borders and 3 mm center line procedurally from UV/physical dimensions without texture mipmaps or extra geometry.

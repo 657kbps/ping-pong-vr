@@ -18,10 +18,10 @@ This document details the workflows for rebaking Cycles lightmaps, paddle blade 
    The script prefers OptiX/CUDA and falls back to CPU if unavailable, baking with AgX, `AgX - Medium High Contrast`, and `+0.1` exposure.
 3. Keep each GLB paired strictly with its generated atlases (never mix new UV2 layouts with old atlases):
 
-   | Model | Linear Atlas | Default Display Atlas |
-   | --- | --- | --- |
-   | [Hall GLB](../assets/models/ping_pong_hall_environment_lightmap_ready.glb) | [Hall EXR](../assets/lightmaps/cycles_hall.exr) | [Hall AgX PNG](../assets/lightmaps/cycles_hall_agx.png) |
-   | [Table GLB](../assets/models/ping_pong_table.glb) | [Table EXR](../assets/lightmaps/cycles_table.exr) | [Table AgX PNG](../assets/lightmaps/cycles_table_agx.png) |
+   | Model | Runtime Display Atlas |
+   | --- | --- |
+   | [Hall GLB](../assets/models/ping_pong_hall_environment_lightmap_ready.glb) | [Hall AgX PNG](../assets/lightmaps/cycles_hall_agx.png) |
+   | [Table GLB](../assets/models/ping_pong_table.glb) | [Table AgX PNG](../assets/lightmaps/cycles_table_agx.png) |
 
 4. Inspect `tests/results/cycles-match/bake_manifest.json` to verify source paths, mesh lists, atlas sizes, and bake settings.
 5. Re-import in Godot while preserving imported LODs and UV2 (do not re-unwrap UV2). Tabletop boundary/center lines are drawn procedurally from `TABLETOP_*` constants in `cycles_room_material.gd`—update those constants if table line geometry changes.

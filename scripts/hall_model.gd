@@ -7,6 +7,6 @@ extends Node3D
 
 func _ready() -> void:
 	var applied := preload("res://scripts/cycles_room_material.gd").apply_meshes(
-			self, "res://assets/lightmaps/cycles_hall.exr")
+			self, "res://assets/lightmaps/cycles_hall_agx.png")
 	if not applied:
-		push_error("Cycles hall atlas missing or invalid: res://assets/lightmaps/cycles_hall.exr")
+		push_error("Cycles hall atlas missing or invalid: res://assets/lightmaps/cycles_hall_agx.png")

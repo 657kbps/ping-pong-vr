@@ -65,4 +65,4 @@ When filing bug reports, include engine version, target platform, headset/OpenXR
 
 Commit source scripts, scenes, runtime assets, `.import` settings, `.uid` files, test fixtures, and documentation. Generated outputs, editor caches, local toolchains, and signing credentials are excluded by [.gitignore](../.gitignore).
 
-The repository retains linear HDR EXR lightmap atlases for color grading and `--linear-atlas` verification (the hall atlas is ~192 MiB). If hosting on a platform with strict single-file size limits, configure Git LFS or external asset storage prior to pushing and update checkout instructions accordingly.
+This `single-player` branch retains only the runtime display-referred AgX PNG lightmap atlases (`cycles_hall_agx.png` and `cycles_table_agx.png`). Non-runtime linear HDR EXR source atlases (`cycles_hall.exr` and `cycles_table.exr`) are excluded here to stay under standard Git file-size limits; they remain on the local `main` branch for rebaking or `--linear-atlas` diagnostics.
