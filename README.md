@@ -1,5 +1,7 @@
 # Ping Pong VR
 
+![Ping Pong VR](docs/banner.png)
+
 Ping Pong VR is a single-player virtual reality table tennis application built on **Godot 4.7.2**, **OpenXR**, and a **Rust native physics engine** (with Jolt Physics handling paddle rigid bodies and controller tracking). Designed for standalone and PC VR headsets with dual six-degree-of-freedom controllers, it provides matches against a six-tier AI opponent, match scoring, dominant-hand selection, bilingual localization (English and Simplified Chinese, defaulting to the system locale with English fallback), and an interactive physics test range.
 
 The rendering and simulation pipeline combines offline Blender Cycles lightmap atlases, runtime static batching, a single-mode deformable soft net, material-differentiated impact audio, and controller-specific OpenXR haptic feedback. Desktop windows mirror VR output or support development previews, while headless execution supports automated regression testing.
@@ -143,6 +145,8 @@ The project targets **Mobile / D3D12** on Windows and **Compatibility** on Andro
 - [Android / PICO Build Guide](docs/apk-build.md): Toolchain setup, keystore configuration, release obfuscation, and diagnostics APKs
 - [Testing & Diagnostics](tests/README.md): Full Godot, Rust, Python, and device diagnostic workflows
 
-## Assets & Licensing
+## License & Assets
 
-Font licensing is included in `assets/fonts/OFL.txt`, and audio provenance and processing manifests are stored in [assets/audio/impacts/README.md](assets/audio/impacts/README.md). This repository does not currently declare an overarching open-source license; third-party asset licenses apply solely to their respective assets.
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0-or-later)**; see [LICENSE](LICENSE) for the full license text.
+
+Third-party assets retain their respective licenses: font licensing is included in [assets/fonts/OFL.txt](assets/fonts/OFL.txt), and audio provenance and licensing manifests are stored in [assets/audio/impacts/README.md](assets/audio/impacts/README.md).
