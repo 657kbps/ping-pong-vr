@@ -4,15 +4,15 @@ use pingpong_core::{
 };
 
 fn measured() -> PhysicsProfile {
-    PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v5.json"))
-        .expect("measured-v5.json must parse and validate")
+    PhysicsProfile::from_json(include_str!("../../../physics_profiles/default.json"))
+        .expect("default.json must parse and validate")
 }
 
 #[test]
 fn measured_profile_keeps_sony_high_speed_prior_and_scales_only_low_speed_drag() {
     let profile = measured();
     let sony = PhysicsProfile::from_json(include_str!(
-        "../../../physics_profiles/measured-v1.json"
+        "../../../physics_profiles/sony-prior-v1.json"
     ))
     .expect("Sony prior must parse and validate");
     assert_eq!(profile.profile_id, "measured-v5");

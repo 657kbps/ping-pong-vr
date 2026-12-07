@@ -168,8 +168,8 @@ fn rollout_matches_exact_runtime_for_each_requested_interval() {
     let request = rollout_request();
     fs::write(&input, serde_json::to_vec(&request).unwrap()).unwrap();
     for text in [
-        include_str!("../../../physics_profiles/measured-v4.json"),
-        include_str!("../../../physics_profiles/measured-v5.json"),
+        include_str!("../../../physics_profiles/baseline-v1.json"),
+        include_str!("../../../physics_profiles/default.json"),
     ] {
         fs::write(&profile_path, text).unwrap();
         let profile = PhysicsProfile::from_json(text).unwrap();
@@ -215,7 +215,7 @@ fn rollout_rejects_invalid_batches_without_overwriting_output() {
     let input = temp.path("request.json");
     let output = temp.path("response.json");
     let profile = temp.path("profile.json");
-    fs::write(&profile, include_str!("../../../physics_profiles/measured-v5.json")).unwrap();
+    fs::write(&profile, include_str!("../../../physics_profiles/default.json")).unwrap();
     fs::write(&output, b"previous valid output").unwrap();
     let base = rollout_request();
     let mut invalid = Vec::new();
@@ -276,7 +276,7 @@ fn rollout_rejects_input_profile_output_aliases_atomically() {
     let input = temp.path("request.json");
     let profile = temp.path("profile.json");
     let request = serde_json::to_vec(&rollout_request()).unwrap();
-    let profile_text = include_str!("../../../physics_profiles/measured-v5.json");
+    let profile_text = include_str!("../../../physics_profiles/default.json");
     fs::write(&input, &request).unwrap();
     fs::write(&profile, profile_text).unwrap();
     let input_alias = temp.0.join(".").join("request.json");

@@ -3,7 +3,7 @@ extends RefCounted
 
 # The Rust GDExtension is the only physics backend. There is no script fallback:
 # a missing or incompatible native library is a startup error.
-const DEFAULT_PROFILE := "res://physics_profiles/measured-v5.json"
+const DEFAULT_PROFILE := "res://physics_profiles/default.json"
 const USER_SELECTION := "user://physics_selection.json"
 static var _attempted := false
 static var _kernel: Variant = null

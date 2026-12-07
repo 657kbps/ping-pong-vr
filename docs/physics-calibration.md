@@ -1,6 +1,6 @@
 # Physics calibration and device telemetry
 
-The `physics-calibrate` binary (Rust package `pingpong-calibrate`) fits the same `pingpong_core` air, table and rubber contact functions used by native prediction. It runs offline without Godot, a headset, Python, network services or a stochastic optimizer. The runtime default is [measured-v5.json](../physics_profiles/measured-v5.json), built from the public measurements documented in [physics-measurements.md](physics-measurements.md). [default-v1.json](../physics_profiles/default-v1.json) is a versioned copy of the pre-measurement gameplay constants, retained for comparison and calibration. The checked-in example is **SYNTHETIC** model output. Successful recovery from it checks the fitting implementation; it does not establish agreement with a real ball or rubber.
+The `physics-calibrate` binary (Rust package `pingpong-calibrate`) fits the same `pingpong_core` air, table and rubber contact functions used by native prediction. It runs offline without Godot, a headset, Python, network services or a stochastic optimizer. The runtime default is [default.json](../physics_profiles/default.json) (`profile_id: "measured-v5"`), built from the public measurements documented in [physics-measurements.md](physics-measurements.md). [sony-prior-v1.json](../physics_profiles/sony-prior-v1.json) retains the unscaled Sony AI aerodynamic prior used as the drag-fit input, and [baseline-v1.json](../physics_profiles/baseline-v1.json) retains the pre-measurement gameplay constants for synthetic recovery and comparison. The checked-in example is **SYNTHETIC** model output. Successful recovery from it checks the fitting implementation; it does not establish agreement with a real ball or rubber.
 
 ## Build and commands
 
@@ -10,22 +10,22 @@ From the repository root, with the Rust toolchain required by `rust/Cargo.toml`:
 cargo build --manifest-path rust/Cargo.toml -p pingpong-calibrate --release
 cargo test --manifest-path rust/Cargo.toml -p pingpong-calibrate
 rust/target/release/physics-calibrate --help
-rust/target/release/physics-calibrate validate --profile physics_profiles/default-v1.json
+rust/target/release/physics-calibrate validate --profile physics_profiles/baseline-v1.json
 
 # Explicitly synthetic observations from a known baseline.
 rust/target/release/physics-calibrate synthesize \
-  --profile physics_profiles/default-v1.json --output /tmp/SYNTHETIC-measurements.json
+  --profile physics_profiles/baseline-v1.json --output /tmp/SYNTHETIC-measurements.json
 
 # All groups are selected by default. Output includes the complete profile and diagnostics.
 rust/target/release/physics-calibrate fit \
   --input physics_profiles/examples/synthetic-measurements-v1.json \
-  --initial physics_profiles/default-v1.json \
+  --initial physics_profiles/baseline-v1.json \
   --output /tmp/synthetic-fit-v1.json --profile-id synthetic-fit-v1 \
   --diagnostics /tmp/synthetic-diagnostics.json
 
 # A focused contact fit, leaving air coefficients at the initial profile values.
 rust/target/release/physics-calibrate fit \
-  --input /tmp/measured-contacts.json --initial physics_profiles/default-v1.json \
+  --input /tmp/measured-contacts.json --initial physics_profiles/baseline-v1.json \
   --fit table,rubber --iterations 160 --huber 2 \
   --output /tmp/device-fit-v1.json --profile-id device-fit-v1
 
@@ -47,18 +47,18 @@ The measured flight pipeline is separate from the generic Rust parameter-recover
 CARGO_HOME="$PWD/.cargo-cache" cargo build --locked --manifest-path rust/Cargo.toml \
   -p pingpong-calibrate --release
 
-# Fit only low-speed aerodynamic rows on AIMY training groups.
-# Contact/spin parameters come from v4; its erroneous air/table curves do not.
+# Fit only low-speed aerodynamic rows on AIMY training groups while preserving
+# validated rubber and spin-decay parameters from the packaged profile.
 PYTHONPATH=.tools/pylibs python3 tools/fit_flight_drag.py \
-  --profile physics_profiles/measured-v1.json \
-  --contact-profile physics_profiles/measured-v4.json \
+  --profile physics_profiles/sony-prior-v1.json \
+  --contact-profile physics_profiles/default.json \
   --output tests/results/measured-v5-fit.json \
   --apply-output-profile tests/results/measured-v5-candidate.json \
   --profile-id measured-v5
 
 # Evaluate the committed profile with the actual Rust flight kernel.
 PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py \
-  --profile physics_profiles/measured-v5.json \
+  --profile physics_profiles/default.json \
   --output tests/results/measured-v5-validation.json \
   --native-cli rust/target/release/physics-calibrate --require-data
 
@@ -115,7 +115,7 @@ Extend `times`, for example to `[0.0, 0.005, 0.010]`, to request future states; 
 ```sh
 rust/target/release/physics-calibrate rollout \
   --input tests/results/rollout-request.json \
-  --profile physics_profiles/measured-v5.json \
+  --profile physics_profiles/default.json \
   --output tests/results/rollout-response.json
 ```
 
@@ -220,7 +220,7 @@ The CLI reads these envelopes directly:
 
 ```sh
 rust/target/release/physics-calibrate fit \
-  --input device-session.jsonl --initial physics_profiles/default-v1.json \
+  --input device-session.jsonl --initial physics_profiles/baseline-v1.json \
   --output /tmp/device-consistency-v1.json --profile-id device-consistency-v1
 ```
 

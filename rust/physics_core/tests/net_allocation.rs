@@ -62,7 +62,7 @@ fn ai_interception_and_stroke_search_allocate_nothing() {
     use pingpong_core::{ai, PhysicsProfile, RubberProfile};
     let profile = PhysicsProfile::default();
     let rubber = RubberProfile::default();
-    let measured = PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v5.json")).unwrap();
+    let measured = PhysicsProfile::from_json(include_str!("../../../physics_profiles/default.json")).unwrap();
     ALLOCATIONS.with(|count| count.set(0));
     TRACKING.with(|tracking| tracking.set(true));
     let window = ai::intercept(

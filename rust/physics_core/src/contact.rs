@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn extrapolated_drag_never_adds_energy_and_retains_positive_tails() {
         let mut p = PhysicsProfile::from_json(include_str!(
-            "../../../physics_profiles/measured-v4.json"
+            "../../../physics_profiles/default.json"
         ))
         .unwrap();
         // The zero-spin tail remains positive; the high-spin tail crosses zero.

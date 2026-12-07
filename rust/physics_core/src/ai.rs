@@ -481,7 +481,7 @@ mod tests {
     }
     #[test]
     fn bounded_local_corrections_never_degrade_a_legal_plan() {
-        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v5.json")).unwrap();
+        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/default.json")).unwrap();
         let rubber = &p.rubber_presets["hard"];
         let mut improved = 0;
         for technique in [Technique::Block, Technique::Topspin, Technique::Sidespin, Technique::Push] {
@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn chop_has_a_real_downward_brush() {
-        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v5.json")).unwrap();
+        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/default.json")).unwrap();
         let rubber = &p.rubber_presets["hard"];
         let r = solve(DVec3::new(0.45, 0.9, 0.0), DVec3::new(5.0, -1.0, 0.0), DVec3::ZERO,
             DVec3::new(-0.9, TABLE_TOP, -0.4), 12.0, Technique::Push, 6, rubber, &p);
@@ -529,7 +529,7 @@ mod tests {
 
     #[test]
     fn feeds_are_slow_lifted_and_lobs_have_a_real_high_arc() {
-        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v5.json")).unwrap();
+        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/default.json")).unwrap();
         let contact = DVec3::new(1.25, 1.1, 0.0);
         for (quality, maximum, rubber) in [(1, 2.6, "soft"), (2, 3.8, "balanced")] {
             let r = solve(contact, DVec3::new(5.0, -1.0, 0.0), DVec3::ZERO,
@@ -547,7 +547,7 @@ mod tests {
     }
     #[test]
     fn recorded_short_serves_choose_a_usable_contact_before_the_second_bounce() {
-        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v5.json")).unwrap();
+        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/default.json")).unwrap();
         let fixtures: serde_json::Value = serde_json::from_str(include_str!("../../../tests/fixtures/pico_ai_short_and_own_half.json")).unwrap();
         for shot in fixtures["shots"].as_array().unwrap().iter().take(2) {
             let vector = |key: &str| DVec3::new(shot[key][0].as_f64().unwrap(), shot[key][1].as_f64().unwrap(), shot[key][2].as_f64().unwrap());
@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn low_brush_keeps_the_full_constant_velocity_entry_above_the_table() {
-        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v5.json")).unwrap();
+        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/default.json")).unwrap();
         let contact = DVec3::new(0.839, 0.964, 0.118);
         for technique in [Technique::Topspin, Technique::Drive, Technique::Push] {
             let plan = solve(contact, DVec3::new(2.08, -0.432, -0.031), DVec3::new(-1.4, 3.6, -101.0),
@@ -612,7 +612,7 @@ mod tests {
 
     #[test]
     fn novice_fast_drive_reach_chase_fallback_and_leave_plan() {
-        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v5.json")).unwrap();
+        let p = PhysicsProfile::from_json(include_str!("../../../physics_profiles/default.json")).unwrap();
         // Recorded PICO novice fast drives (8.22 m/s and 9.95 m/s) at t=0.175s after human impact,
         // once early visual drift has shifted the ready paddle ~16 cm toward the incoming side:
         let drifted = DVec3::new(1.60, 0.95, -0.14);

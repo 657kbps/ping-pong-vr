@@ -228,7 +228,7 @@ def tt3d_report(profile, native_cli=None, profile_path=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", default=str(ROOT / "physics_profiles" / "measured-v5.json"))
+    parser.add_argument("--profile", default=str(ROOT / "physics_profiles" / "default.json"))
     parser.add_argument("--output", default=str(ROOT / "tests" / "results" / "measured-physics-validation.json"))
     parser.add_argument("--require-data", action="store_true", help="Fail if flight datasets/dependencies are missing")
     parser.add_argument("--native-cli", help="physics-calibrate binary with rollout support; uses the exact runtime integrator")

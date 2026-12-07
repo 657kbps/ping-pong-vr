@@ -69,13 +69,13 @@ Measured-physics calibration regressions (require local `reference_data/` datase
 CARGO_HOME="$PWD/.cargo-cache" cargo build --locked --manifest-path rust/Cargo.toml \
   -p pingpong-calibrate --release
 PYTHONPATH=.tools/pylibs python3 tools/fit_flight_drag.py \
-  --profile physics_profiles/measured-v1.json \
-  --contact-profile physics_profiles/measured-v4.json \
+  --profile physics_profiles/sony-prior-v1.json \
+  --contact-profile physics_profiles/default.json \
   --output tests/results/measured-v5-fit.json \
   --apply-output-profile tests/results/measured-v5-candidate.json \
   --profile-id measured-v5
 PYTHONPATH=.tools/pylibs python3 tools/validate_measured_physics.py \
-  --profile physics_profiles/measured-v5.json \
+  --profile physics_profiles/default.json \
   --output tests/results/measured-v5-validation.json \
   --native-cli rust/target/release/physics-calibrate --require-data
 NATIVE_PHYSICS_CLI="$PWD/rust/target/release/physics-calibrate" \

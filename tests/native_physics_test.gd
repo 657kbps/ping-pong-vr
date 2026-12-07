@@ -33,7 +33,7 @@ func _run() -> void:
 	_check("effective profile accepted by serde", bool(native.load_profile_json(original)))
 	var parsed: Variant = JSON.parse_string(original)
 	_check("profile schema normalized", int(parsed["schema_version"]) == 1)
-	_check("measured-v5 profile loaded", str(parsed["profile_id"]) == "measured-v5")
+	_check("default profile (measured-v5) loaded", str(parsed["profile_id"]) == "measured-v5")
 	_check("measured aero tables loaded", parsed.has("aero_tables") 			and (parsed["aero_tables"]["drag_rows"] as Array).size() == 4 			and (parsed["aero_tables"]["magnus_rows"] as Array).size() == 6)
 	var normalized_original := str(native.profile_json())
 	_check("invalid schema rejected atomically", not bool(native.load_profile_json('{"schema_version":2}')) and str(native.profile_json()) == normalized_original)
@@ -112,7 +112,7 @@ func _test_facade_profile_loading(original: String) -> void:
 
 
 func _test_facade_default_completion(path: String) -> void:
-	var legacy: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://physics_profiles/default-v1.json"))
+	var legacy: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://physics_profiles/baseline-v1.json"))
 	legacy["schema_version"] = int(legacy["schema_version"])
 	legacy.erase("rubber_presets")
 	var fixtures := [

@@ -41,7 +41,7 @@ const GRAVITY := Vector3(0.0, -9.80665, 0.0)
 const AIR_DRAG := 0.140
 const MAGNUS_COEFF := 0.0022
 # Sony AI measured CD/CM tables are stored as dimensionless coefficients in
-# physics_profiles/measured-v5.json. These factors convert them to the
+# physics_profiles/default.json (profile_id: measured-v5). These factors convert them to the
 # acceleration coefficients used below, using rho=1.225 kg/m^3, r=0.02 m,
 # m=0.0027 kg (0.28507044 1/m for CD and 0.01520376 for CM).
 const AIR_DRAG_PER_CD := 0.28507044

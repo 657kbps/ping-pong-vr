@@ -82,7 +82,7 @@ func _ready() -> void:
 		{"name": "high_arc", "v": Vector3(4.5, 3.2, 0.0), "spin": Vector3.ZERO, "z": -0.1},
 	]
 	# Real session 2026-10-30 11:07:14: low double-bounce serve and two
-	# near-net log shots. Under measured-v3 the 38 s shot clears the tape;
+	# near-net log shots. Under the current calibrated physics, the 38 s shot clears the tape;
 	# the 73 s shot also clears the actual tape once the old 6 mm scoring halo is removed.
 	shots.append({"name": "log_low_serve_19s", "origin": Vector3(-1.407, 0.933, 0.175),
 		"v": Vector3(3.285, 1.321, -0.875), "spin": Vector3(-20.219, 5.854, -38.727), "z": 0.175})

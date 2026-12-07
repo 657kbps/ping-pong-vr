@@ -34,13 +34,13 @@ The script selects the NDK LLVM linker and Android API 26. `--ndk PATH` and `--a
 
 `NativePhysics.kernel()` lazily instantiates `PingPongPhysics`. `NativePhysics.require_runtime()` is the startup gate: it requires `PingPongPhysics`, `RustBallKernel` and `RustSoftNet`, and exits the game with an error when the library is missing. There is no GDScript physics fallback.
 
-The packaged default profile is [measured-v5.json](../physics_profiles/measured-v5.json), which uses the measurement-derived tables documented in [physics-measurements.md](physics-measurements.md). [default-v1.json](../physics_profiles/default-v1.json) remains the pre-measurement gameplay baseline for calibration comparison.
+The packaged default profile is [default.json](../physics_profiles/default.json) (`profile_id: "measured-v5"`), which uses the measurement-derived tables documented in [physics-measurements.md](physics-measurements.md). [sony-prior-v1.json](../physics_profiles/sony-prior-v1.json) holds the unscaled Sony AI aerodynamic prior used when fitting drag, and [baseline-v1.json](../physics_profiles/baseline-v1.json) remains the pre-measurement gameplay baseline for calibration comparison.
 
 Rust is the only physics backend. `PINGPONG_BALL_BACKEND`, `PINGPONG_PHYSICS` and the old `pingpong/physics/backend` switch no longer exist. Jolt still owns the paddle bodies used for controller tracking; the ball is a frozen transform host stepped only by `RustBallKernel`, and the net is stepped only by `RustSoftNet`.
 
 Profile selection, from lowest to highest priority:
 
-1. Packaged `res://physics_profiles/measured-v5.json`.
+1. Packaged `res://physics_profiles/default.json`.
 2. The project setting `pingpong/physics/profile_path`.
 3. A `user://physics_selection.json` object, for example `{"profile":"user://physics_profiles/custom.json"}`.
 4. The `PINGPONG_PHYSICS_PROFILE` environment variable.

@@ -22,7 +22,7 @@ from tools import validate_measured_physics as validation
 
 class MeasuredCalibrationTests(unittest.TestCase):
     def setUp(self):
-        self.base = json.loads((ROOT / "physics_profiles/measured-v1.json").read_text())
+        self.base = json.loads((ROOT / "physics_profiles/sony-prior-v1.json").read_text())
 
     def flight(self, identifier="synthetic", split="train"):
         times = np.arange(0.0, 0.251, 0.005)
@@ -33,7 +33,7 @@ class MeasuredCalibrationTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("NATIVE_PHYSICS_CLI"), "set NATIVE_PHYSICS_CLI to verify the Rust runtime integrator")
     def test_python_flight_matches_exact_native_runtime_on_full_trajectories(self):
-        path = ROOT / "physics_profiles/measured-v5.json"
+        path = ROOT / "physics_profiles/default.json"
         profile = json.loads(path.read_text())
         flights = [self.flight(str(speed)) for speed in (3., 6., 15., 28.)]
         for flight, speed in zip(flights, (3., 6., 15., 28.)):
@@ -43,7 +43,7 @@ class MeasuredCalibrationTests(unittest.TestCase):
             np.testing.assert_allclose(predicted, simulate(profile, flight), rtol=0, atol=1e-10)
 
     def test_native_response_must_match_profile_and_schema(self):
-        profile_path = ROOT / "physics_profiles/measured-v1.json"
+        profile_path = ROOT / "physics_profiles/sony-prior-v1.json"
         profile_id = self.base["profile_id"]
         for schema, identity, message in ((2, profile_id, "schema_version"), (1, "wrong-profile", "profile_id")):
             def fake_run(command, **_kwargs):
@@ -85,7 +85,7 @@ class MeasuredCalibrationTests(unittest.TestCase):
             self.assertTrue(np.all(dx >= 0.) or np.all(dx <= 0.))
 
     def test_aero_fit_preserves_validated_contact_parameters(self):
-        contacts = json.loads((ROOT / "physics_profiles/measured-v4.json").read_text())
+        contacts = json.loads((ROOT / "physics_profiles/default.json").read_text())
         candidate = build_candidate(self.base, contacts, 0.8, "test", {})
         self.assertEqual(candidate["rubber_presets"], contacts["rubber_presets"])
         self.assertEqual(candidate["spin_decay"], contacts["spin_decay"])

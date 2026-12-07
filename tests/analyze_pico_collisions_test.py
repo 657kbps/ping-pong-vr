@@ -14,7 +14,7 @@ SPEC.loader.exec_module(ANALYSIS)
 
 
 def fixture():
-    profile = json.loads((ROOT / 'physics_profiles/default-v1.json').read_text())
+    profile = json.loads((ROOT / 'physics_profiles/baseline-v1.json').read_text())
     profile['drag_speed_values'] = [0.0] * len(profile['drag_speed_values'])
     profile['magnus_coeff'] = 0.0
     motion = {'id': 7, 'origin': [0, 2, 0], 'end_origin': [0, 2, 0], 'rotation': [0, 0, 0, 1],

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "profile_id": "default-v1",
+  "profile_id": "baseline-v1",
   "drag_speed_points": [0.0, 6.0, 15.0, 28.0, 42.0],
   "drag_speed_values": [0.134, 0.128, 0.126, 0.123, 0.120],
   "magnus_speed_points": [0.0, 6.0, 15.0, 28.0, 42.0],

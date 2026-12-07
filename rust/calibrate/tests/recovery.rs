@@ -157,9 +157,9 @@ fn insufficient_experiments_report_unidentifiable_parameters() {
 #[test]
 fn checked_in_assets_match_core_defaults_and_synthetic_generator() {
     let baseline =
-        strict_profile(include_str!("../../../physics_profiles/default-v1.json")).unwrap();
+        strict_profile(include_str!("../../../physics_profiles/baseline-v1.json")).unwrap();
     let mut expected = PhysicsProfile::default();
-    expected.profile_id = "default-v1".into();
+    expected.profile_id = "baseline-v1".into();
     assert_eq!(baseline, expected);
     let truth = strict_profile(include_str!(
         "../../../physics_profiles/examples/synthetic-truth-v1.json"

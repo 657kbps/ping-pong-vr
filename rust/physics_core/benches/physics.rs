@@ -142,10 +142,10 @@ fn physics(c: &mut Criterion) {
 // process makes their table lookup and trajectory-search costs comparable.
 fn measured_physics(c: &mut Criterion) {
     let profiles = [
-        PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v4.json"))
-            .expect("measured-v4 benchmark profile"),
-        PhysicsProfile::from_json(include_str!("../../../physics_profiles/measured-v5.json"))
-            .expect("measured-v5 benchmark profile"),
+        PhysicsProfile::from_json(include_str!("../../../physics_profiles/sony-prior-v1.json"))
+            .expect("sony-prior-v1 benchmark profile"),
+        PhysicsProfile::from_json(include_str!("../../../physics_profiles/default.json"))
+            .expect("default benchmark profile"),
     ];
     let mut group = c.benchmark_group("measured");
     let position = DVec3::new(1.25, 1.1, 0.0);

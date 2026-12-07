@@ -99,8 +99,8 @@ def build_candidate(base, contacts, factor, profile_id, manifest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", default=str(ROOT / "physics_profiles/measured-v1.json"), help="Unscaled aerodynamic prior")
-    parser.add_argument("--contact-profile", default=str(ROOT / "physics_profiles/measured-v4.json"), help="Preserve validated rubber and spin-decay parameters from this profile")
+    parser.add_argument("--profile", default=str(ROOT / "physics_profiles/sony-prior-v1.json"), help="Unscaled aerodynamic prior")
+    parser.add_argument("--contact-profile", default=str(ROOT / "physics_profiles/default.json"), help="Preserve validated rubber and spin-decay parameters from this profile")
     parser.add_argument("--output", default=str(ROOT / "tests/results/flight-drag-fit.json"))
     parser.add_argument("--apply-output-profile", default="")
     parser.add_argument("--profile-id", default="measured-v5")
