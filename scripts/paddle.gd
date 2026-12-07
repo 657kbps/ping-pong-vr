@@ -366,14 +366,6 @@ func get_impact_velocity(world_point: Vector3) -> Vector3:
 			+ _commanded_angular_velocity.cross(world_point - world_com)
 
 
-func get_network_linear_velocity() -> Vector3:
-	return _tracked_linear if _tracked_motion else _commanded_linear_velocity
-
-
-func get_network_angular_velocity() -> Vector3:
-	return _tracked_angular if _tracked_motion else _commanded_angular_velocity
-
-
 func rubber_profile_for_normal(normal: Vector3) -> Dictionary:
 	# `normal` points from the blade toward the ball. A positive dot with the
 	# local +Z face means the front (red) sheet was struck.

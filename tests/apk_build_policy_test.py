@@ -79,10 +79,10 @@ class ApkPolicyTests(unittest.TestCase):
                 self.assertEqual(archive.getinfo("lib/arm64-v8a/libtest.so").compress_type, zipfile.ZIP_DEFLATED)
             self.assertLess(target.stat().st_size, source.stat().st_size / 4)
 
-    def test_android_export_enables_udp_internet_access(self):
+    def test_android_export_disables_network_and_mic_permissions(self):
         text = (ROOT / "export_presets.cfg").read_text()
-        self.assertIn("permissions/internet=true", text)
-        self.assertIn("permissions/record_audio=true", text)
+        self.assertIn("permissions/internet=false", text)
+        self.assertIn("permissions/record_audio=false", text)
 
     def test_godot_settings_patch_does_not_cross_section_boundaries(self):
         text = '[application]\nconfig/name="VR"\n[debug]\nconfig/name="other"\n'
@@ -117,31 +117,16 @@ class ApkPolicyTests(unittest.TestCase):
     def test_obfuscation_includes_nested_script_subdirectories(self):
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory) / "stage"
-            for name in ("scripts/online", "tests", "assets", "shaders", "scenes"):
+            for name in ("scripts/nested", "tests", "assets", "shaders", "scenes"):
                 (stage / name).mkdir(parents=True)
             text = "\n".join(f"var _state_{i} := {i}" for i in range(120))
             (stage / "scripts" / "paddle.gd").write_text(text + "\nvar _shared_private := 7\n")
-            nested = stage / "scripts" / "online" / "nested.gd"
+            nested = stage / "scripts" / "nested" / "nested.gd"
             nested.write_text("func check(p):\n\treturn p._shared_private\n")
             policy.obfuscate(stage, [])
             mapping = __import__("json").loads((stage.parent / "release-obfuscation-map.json").read_text())["identifiers"]
             self.assertIn("_shared_private", mapping)
             self.assertIn(mapping["_shared_private"], nested.read_text())
-
-    def test_pico_online_deploy_helper_writes_relay_endpoint_only(self):
-        deploy_spec = importlib.util.spec_from_file_location("deploy_pico_online", ROOT / "tools/deploy_pico_online.py")
-        deploy = importlib.util.module_from_spec(deploy_spec)
-        deploy_spec.loader.exec_module(deploy)
-        with self.assertRaisesRegex(ValueError, "--relay is required"):
-            deploy.push_to_device(relay="   ", dry_run=True)
-        summary = deploy.push_to_device(
-            relay="192.168.1.10:31234",
-            package_mode="both",
-            dry_run=True,
-        )
-        self.assertEqual(summary["packages"], ["com.miragevr.tt", "com.miragevr.debug_tt"])
-        self.assertEqual(summary["payload"], {"relay": "192.168.1.10:31234"})
-        self.assertNotIn("cert", summary["commands"][1][-1])
 
 
 if __name__ == "__main__":

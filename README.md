@@ -1,6 +1,6 @@
 # Ping Pong VR
 
-Ping Pong VR is a virtual reality table tennis application built on **Godot 4.7.2**, **OpenXR**, and a **Rust native physics engine** (with Jolt Physics handling paddle rigid bodies and controller tracking). Designed for standalone and PC VR headsets with dual six-degree-of-freedom controllers, it provides single-player matches against a six-tier AI opponent, UDP-relay online multiplayer with voice chat, match scoring, dominant-hand selection, bilingual localization (English and Simplified Chinese, defaulting to the system locale with English fallback), and an interactive physics test range.
+Ping Pong VR is a single-player virtual reality table tennis application built on **Godot 4.7.2**, **OpenXR**, and a **Rust native physics engine** (with Jolt Physics handling paddle rigid bodies and controller tracking). Designed for standalone and PC VR headsets with dual six-degree-of-freedom controllers, it provides matches against a six-tier AI opponent, match scoring, dominant-hand selection, bilingual localization (English and Simplified Chinese, defaulting to the system locale with English fallback), and an interactive physics test range.
 
 The rendering and simulation pipeline combines offline Blender Cycles lightmap atlases, runtime static batching, a single-mode deformable soft net, material-differentiated impact audio, and controller-specific OpenXR haptic feedback. Desktop windows mirror VR output or support development previews, while headless execution supports automated regression testing.
 
@@ -11,7 +11,6 @@ The rendering and simulation pipeline combines offline Blender Cycles lightmap a
 | Editor & Runtime | **Godot 4.7.2 stable**; Rust GDExtension for ball, paddle-contact, and soft-net physics; Jolt Physics for paddle rigid bodies and XR tracking |
 | VR Play | OpenXR-compatible headset, dual controllers, and an active OpenXR runtime (such as SteamVR, PICO Connect, or Quest Link) |
 | Automated Testing | Godot 4.7.2, Python 3 (or PowerShell 7); standard regression suites run headless without a headset |
-| Online Relay Server | **Node.js 24** (pinned via `.nvmrc`) to build or run from source; release builds can bundle a standalone Linux binary with no Node runtime dependency (see [Multiplayer Guide](docs/multiplayer.md)) |
 | Android / PICO Packaging | Matching Godot 4.7.2 Android export templates, Android SDK, JDK, `apktool`, PICO OpenXR loader, and local signing credentials (see [APK Build Guide](docs/apk-build.md)) |
 | Lighting & Asset Rebaking (Optional) | Blender 5.2 series with Cycles OptiX GPU support and original source `.blend` files (see [Rebaking Guide](docs/rebaking.md)) |
 
@@ -38,7 +37,7 @@ To inspect the scene in the editor without a headset, open [scenes/main.tscn](sc
 
 ## Gameplay & Controls
 
-Upon launch, aim either controller ray at the floating flat VR menu and press **Trigger** or **Grip** to choose **Single Player** or **Online Match**, configure match options, and start play. Supported formats are Best of 1, Best of 5, and Best of 7; each game is played to 11 points with a two-point lead required to win.
+Upon launch, aim either controller ray at the floating flat VR menu and press **Trigger** or **Grip** to choose AI difficulty, match format, and dominant hand, then select **Start Match**. Supported formats are Best of 1, Best of 5, and Best of 7; each game is played to 11 points with a two-point lead required to win.
 
 | Input | Action |
 | --- | --- |
@@ -47,10 +46,9 @@ Upon launch, aim either controller ray at the floating flat VR menu and press **
 | Paddle-hand Swing / Wrist Motion | Strike the ball; bat speed, face angle, and tangential brushing govern outgoing velocity and spin |
 | Left Thumbstick | Planar locomotion |
 | Right Thumbstick | Continuous yaw rotation and pitch adjustment |
-| A / B / X / Y or Menu / Select | Pause or resume in single-player; open the post-match menu in online play |
-| Pause Menu: Restart | Apply updated format, AI level, and dominant hand, then restart the single-player match |
-| Top-Level Menu: Quit | Exit the application |
-| Online Post-Match Menu | Request a rematch (requires confirmation from both players) or leave the room |
+| A / B / X / Y or Menu / Select | Pause or resume the match |
+| Pause Menu: Restart | Apply updated format, AI level, and dominant hand, then restart the match |
+| Menu: Quit | Exit the application |
 
 After closing or resuming from a menu, the free-hand trigger/grip must be released before a ball can be summoned, preventing accidental ball grabs from menu clicks. Ball summoning is disabled during live rallies.
 
@@ -66,33 +64,9 @@ godot --path . -- --test-range
 
 The interactive Test Range provides 30 cm drop, 100 cm drop, topspin loop, backspin float, sidespin curve, continuous rally feed, and serve practice modes. Press **A / X** to cycle modes, **Trigger** to launch, and **Grip / B / Y** to reset. Launching the Test Range requires an active OpenXR headset.
 
-## Online Multiplayer
-
-From the top-level menu, select **Online Match** to host or join a 1v1 match over a **plaintext UDP relay** implemented in **Node.js 24** (`relay/src/`, zero runtime dependencies, no TLS/certificates required). The server acts as the match authority for rooms, scores, serve rotation, disconnect grace windows, and match phases, while clients retain receiver-local ball authority for responsive local contact feedback. Key features include 45-second token reconnection, **PingBall** delayed authoritative ball compensation, and IMA ADPCM compressed voice chat with forward error correction (FEC) and adaptive jitter buffering.
-
-Shipping builds default to `49.235.191.8:31234` (UDP), which can be overridden via CLI, environment variable, or `online.json`. **Network traffic is unencrypted**; expose the relay port only on trusted networks. See [Multiplayer Guide](docs/multiplayer.md) and [Multiplayer Architecture](docs/multiplayer-design.md) for deployment and protocol details.
-
-```sh
-# Build and start the relay server (Node.js 24)
-cd relay && npm ci && npm run build && cd ..
-node relay/dist/server.js --port=31234 --bind=0.0.0.0
-
-# Optional: build a standalone Linux executable with no Node.js runtime dependency
-cd relay && npm ci && npm run build:sea && cd ..
-./dist/pingpong-relay-linux-x64 --port=31234 --bind=0.0.0.0
-
-# Single-headset practice: start relay + headless AI opponent in one command
-godot --headless --xr-mode off --path . \
-  --scene res://scenes/online_bot.tscn -- \
-  --with-relay --bind=0.0.0.0 --port=31234 \
-  --create --difficulty=4
-```
-
-For PICO headsets connected over ADB, `python3 tools/deploy_pico_online.py --relay <IP>:31234` writes the client `online.json` configuration automatically.
-
 ## Internationalization (i18n)
 
-All user-facing text (menus, HUD scoreboard, net notices, serve prompts, online lobby messages, and the Test Range) is localized via [scripts/i18n.gd](scripts/i18n.gd):
+All user-facing text (menus, HUD scoreboard, net notices, serve prompts, and the Test Range) is localized via [scripts/i18n.gd](scripts/i18n.gd):
 
 - **Default Behavior**: Automatically detects the operating system locale via `OS.get_locale()` (and optional `--locale=<code>` CLI override).
 - **Supported Locales**: English (`en`) and Simplified Chinese (`zh`, matched from `zh*` system locales).
@@ -110,10 +84,6 @@ CARGO_HOME="$PWD/.cargo-cache" cargo test --locked --manifest-path rust/Cargo.to
 # Run the full Godot headless regression suite (90 FPS pacing; 180 Hz fixed physics)
 python3 tests/run_tests.py
 python3 tests/run_tests.py --fps 72 90 120
-
-# Run two-process UDP E2E verification (one Node.js relay + two Godot bot processes)
-# Ensure relay/dist is built first: cd relay && npm run build
-python3 tests/online_two_bot_e2e.py
 ```
 
 On Windows, run `./tests/run_tests.ps1 -Godot $godot`. The test runners validate pass/fail markers, non-zero check counts, process exit codes, and engine/script diagnostics. Logs are written to the gitignored `tests/results/` directory.
@@ -126,12 +96,11 @@ Automated headless suites verify numerical accuracy and application logic; hit f
 ping-pong-vr/
 ├── addons/pingpong_physics/ # GDExtension manifest and compiled native binaries
 ├── assets/                  # 3D models, textures, Cycles lightmaps, fonts, audio, materials
-├── docs/                    # Technical documentation (physics, lighting, builds, multiplayer)
+├── docs/                    # Technical documentation (physics, lighting, builds, performance)
 ├── physics_profiles/        # JSON physics parameter profiles and schema
-├── relay/                   # Node.js 24 / TypeScript PPV3 UDP relay server
 ├── rust/                    # Rust workspace: physics_core, godot_bridge, calibrate
-├── scenes/                  # main.tscn, arena.tscn, online_bot.tscn
-├── scripts/                 # GDScript runtime modules (gameplay, XR, UI, i18n, online)
+├── scenes/                  # main.tscn, arena.tscn
+├── scripts/                 # GDScript runtime modules (gameplay, XR, UI, i18n)
 ├── shaders/                 # Custom spatial shaders (soft net, flat UI, net reflection)
 ├── tests/                   # Godot/Python regression suites, fixtures, and local results
 ├── tools/                   # Baking, preview, APK packaging, and device telemetry tools
@@ -151,7 +120,6 @@ Local directories `.tools/`, `build/`, `dist/`, `tests/results/`, `rust/target/`
 | [scripts/ball.gd](scripts/ball.gd) / [scripts/game_constants.gd](scripts/game_constants.gd) | Ball aerodynamics, contact dispatch, and shared table/rubber constants |
 | [scripts/ai_player.gd](scripts/ai_player.gd) / [scripts/trajectory.gd](scripts/trajectory.gd) | Six-tier AI interception planning, stroke kinematics, and trajectory prediction |
 | [scripts/match_controller.gd](scripts/match_controller.gd) | Single-player match state machine, serve rules, scoring, and match progression |
-| [scripts/online/](scripts/online/) | PPV3 UDP session, authoritative match client, PingBall, ADPCM voice, and remote proxy |
 | [scripts/room_builder.gd](scripts/room_builder.gd) / [scripts/soft_net.gd](scripts/soft_net.gd) | Arena assembly and single-mode deformable soft net |
 | [scripts/cycles_static_batching.gd](scripts/cycles_static_batching.gd) | Startup static lightmap batching from current geometry, UV2, and materials |
 
@@ -173,9 +141,6 @@ The project targets **Mobile / D3D12** on Windows and **Compatibility** on Andro
 - [Single-Mode Soft Net](docs/net-modal-bow.md): Deformable net model, vertex lighting, and allocation constraints
 - [Net Notice & UI Copy](docs/net-notice-texts.md): In-match net notice wording, timing, colors, and localization keys
 - [Android / PICO Build Guide](docs/apk-build.md): Toolchain setup, keystore configuration, release obfuscation, and diagnostics APKs
-- [Multiplayer Guide](docs/multiplayer.md): Relay deployment, client configuration, protocol overview, and single-headset bot play
-- [Multiplayer Architecture & Design](docs/multiplayer-design.md): Receiver-local ball authority, PingBall compensation, voice, and roadmap
-- [Online Two-Bot E2E Testing](docs/online-e2e-testing.md): Multi-process fault injection, visual/voice probes, and troubleshooting
 - [Testing & Diagnostics](tests/README.md): Full Godot, Rust, Python, and device diagnostic workflows
 
 ## Assets & Licensing

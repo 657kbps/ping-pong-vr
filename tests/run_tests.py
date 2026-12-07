@@ -28,11 +28,6 @@ SUITES = {
     "net_render_test": ("gd", "NET RENDER TEST RESULT"),
     "net_contact_test": ("gd", "NET CONTACT TEST RESULT"),
     "collision_capture_test": ("gd", "COLLISION CAPTURE TEST RESULT"),
-    "online_test": ("gd", "ONLINE TEST RESULT"),
-    "online_main_test": ("gd", "ONLINE MAIN TEST RESULT"),
-    "online_physics_test": ("gd", "ONLINE PHYSICS TEST RESULT"),
-    "online_fault_test": ("gd", "ONLINE FAULT TEST RESULT"),
-    "online_bot_test": ("gd", "ONLINE BOT TEST RESULT"),
 }
 
 # Godot 4.7.x built-in Jolt can run out of its fixed 2048-job pool during
@@ -79,11 +74,8 @@ def main():
         suites = ["native_physics_test", *(suite for suite in suites if suite != "native_physics_test")]
         for suite in suites:
             extension, result = SUITES[suite]
-            # Liveness tests measure Time.get_ticks_usec(); fixed-fps advances
-            # simulation without advancing wall time and cannot test silence.
-            pacing = "--max-fps" if suite == "online_fault_test" else "--fixed-fps"
             command = [options.godot, "--headless", "--xr-mode", "off", "--debug", "--path", str(ROOT),
-                       pacing, str(fps), "--script" if extension == "gd" else "--scene",
+                       "--fixed-fps", str(fps), "--script" if extension == "gd" else "--scene",
                        f"res://tests/{suite}.{extension}", "--", "--no-debug-log"]
             name = f"{suite}-native-{fps}"
             print(f"Running {name}", flush=True)

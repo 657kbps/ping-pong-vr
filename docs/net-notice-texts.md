@@ -1,13 +1,13 @@
 # Net Notice & UI Copy Reference (NetNotice & I18n)
 
-This document specifies the wording, display timing, colors, and localization keys for in-match notices rendered above the net (`HUD/NetNotice`). Implementations live in [scripts/i18n.gd](../scripts/i18n.gd), [scripts/hud.gd](../scripts/hud.gd), [scripts/match_controller.gd](../scripts/match_controller.gd), and [scripts/online/online_match.gd](../scripts/online/online_match.gd). Online matches reuse the exact single-player notice wording, colors, and presentation rules.
+This document specifies the wording, display timing, colors, and localization keys for in-match notices rendered above the net (`HUD/NetNotice`). Implementations live in [scripts/i18n.gd](../scripts/i18n.gd), [scripts/hud.gd](../scripts/hud.gd), and [scripts/match_controller.gd](../scripts/match_controller.gd).
 
 ## 1. Display Behavior
 
-- **Node & Positioning**: `HUD/NetNotice` defaults to world coordinates `(0, 1.20, 0)`. When a pause or post-match menu is open, `set_notice_above_menu(true)` raises it temporarily to `(0, 2.20, 0)` so the floating menu never obscures the notice; closing the menu restores `(0, 1.20, 0)`.
-- **Labels**: Match modes show only the primary notice line; Test Range mode displays both the primary label and live telemetry sub-label.
+- **Node & Positioning**: `HUD/NetNotice` defaults to world coordinates `(0, 1.20, 0)`. When the pause or post-match menu is open, `set_notice_above_menu(true)` raises it temporarily to `(0, 2.20, 0)` so the floating menu never obscures the notice; closing the menu restores `(0, 1.20, 0)`.
+- **Labels**: Match mode shows only the primary notice line; Test Range mode displays both the primary label and live telemetry sub-label.
 - **Persistence**: `show_reason(..., duration = 0.0)` creates a persistent notice (pause or final match result) that transient timed notices cannot overwrite.
-- **Timing**: Single-player point notices display for `2.15 s` (`POINT_PAUSE`); online point notices follow the relay `POINT` phase (`2.0 s`), and online `LET` notices follow the relay `LET` phase (`1.5 s`). Match results persist until a new match starts.
+- **Timing**: Point notices display for `2.15 s` (`POINT_PAUSE`). Match results persist until a new match starts.
 - **Silent Live States**: Ordinary `WAITING_SERVE` and `RALLY` statuses update `set_status()` for logging/snapshots only and do not pop up over the net.
 - **Internationalization**: Active strings follow the system locale (`OS.get_locale()`), matching Simplified Chinese (`zh*`) to `zh` and falling back to English (`en`) for all other locales.
 
@@ -24,11 +24,11 @@ This document specifies the wording, display timing, colors, and localization ke
 
 | Key | English (`en`) | Chinese (`zh`) | Duration | Trigger |
 | --- | --- | --- | --- | --- |
-| `notice.point_won` | `Point!` | `得分！` | 2.15 s (SP) / 2.0 s (Online) | Player wins the rally (result only, no reason suffix) |
+| `notice.point_won` | `Point!` | `得分！` | 2.15 s | Player wins the rally (result only, no reason suffix) |
 
 ## 3. Point Lost (Opponent Scores)
 
-Displays the concise fault reason only (no `"Point Lost"` / `"失分"` prefix), in orange for 2.15 s (SP) / 2.0 s (Online).
+Displays the concise fault reason only (no `"Point Lost"` / `"失分"` prefix), in orange for 2.15 s.
 
 | Key | English (`en`) | Chinese (`zh`) | Trigger |
 | --- | --- | --- | --- |
@@ -56,13 +56,12 @@ Displayed in white for 2.0 s via `_retry_serve()`; resets serve without changing
 
 ## 5. LET & Timeout
 
-Live net touches during flight remain silent until the ball resolves as a legal LET, fault, or rally continuation. LET notices display in white for 1.85 s (SP) / 1.5 s (Online).
+Live net touches during flight remain silent until the ball resolves as a legal LET, fault, or rally continuation. LET notices display in white for 1.85 s.
 
 | Key | English (`en`) | Chinese (`zh`) | Trigger |
 | --- | --- | --- | --- |
 | `notice.net_serve` | `Net Serve` | `发球触网` | Serve touched own side, clipped the net, and landed legally (or was obstructed after first bounce) |
-| `notice.serve_timeout` | `Serve Timeout` | `发球超时` | Single-player 25 s stall safeguard (replays point without score change) |
-| `notice.rally_timeout` | `Rally Timeout` | `回合超时` | Online relay 25 s stall safeguard (replays point without score change) |
+| `notice.serve_timeout` | `Serve Timeout` | `发球超时` | 25 s stall safeguard (replays point without score change) |
 
 ## 6. Pause & Match End
 
@@ -80,7 +79,7 @@ Mode transitions display a 1.2 s toast (`lab.drop_30`, `lab.drop_100`, `lab.tops
 
 - **Wall Scoreboard** (`scripts/hud.gd`): `hud.score_line` (`"You %d:%d Opp"` / `"你 %d:%d 对手"`) and `hud.match_score_line` (`"Match %d:%d"` / `"总比分 %d:%d"`), or `hud.test_range` / `hud.physics_lab` in Test Range mode.
 - **Serve Prompt** (`scripts/serve_indicator.gd`): `hud.serve_instruction` (`"Press Trigger / Grip to Serve"` / `"按下扳机键 / 侧键发球"`).
-- **Menus & Online Notices**: All mode/setup/room/password UI strings are defined in [scripts/i18n.gd](../scripts/i18n.gd) and rendered by [scripts/game_menu.gd](../scripts/game_menu.gd) and [scripts/main.gd](../scripts/main.gd).
+- **Menus**: All setup and action UI strings are defined in [scripts/i18n.gd](../scripts/i18n.gd) and rendered by [scripts/game_menu.gd](../scripts/game_menu.gd).
 
 ## 9. Rule & Terminology References
 

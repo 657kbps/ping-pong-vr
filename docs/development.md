@@ -2,7 +2,7 @@
 
 ## Directory & Asset Conventions
 
-- `scripts/` contains runtime GDScript modules (including `scripts/i18n.gd` and `scripts/online/`), `scenes/` stores Godot scenes, `tools/` holds developer utilities, and `tests/` contains regression suites and fixed test fixtures.
+- `scripts/` contains runtime GDScript modules (including `scripts/i18n.gd`), `scenes/` stores Godot scenes, `tools/` holds developer utilities, and `tests/` contains regression suites and fixed test fixtures.
 - Always preserve `.gd.uid`, `.gdshader.uid`, and `.import` metadata files; they store stable resource identifiers and import parameters. `.godot/` is a regenerable local cache and must not be committed.
 - Fixed test inputs reside in `tests/fixtures/`, and test outputs are written to `tests/results/` (excluded from Godot scanning via `.gdignore` and from Git via `.gitignore`).
 - `.tools/`, `build/`, and `dist/` are reserved for local toolchains, intermediate build staging, and final deliverables. Keystores and passwords must never be committed; preserve `build/keystore/` when cleaning `build/`.

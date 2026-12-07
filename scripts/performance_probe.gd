@@ -177,11 +177,7 @@ func _enter_phase(phase: String) -> void:
 		print("PERF_VIEW ", JSON.stringify(view))
 	if phase == "menu":
 		_main._match.prepare_menu()
-		_main._menu.show_menu(false, int(_config.get("menu_page", 0)))
-		if _config.has("menu_tab"):
-			_main._menu.set_online_tab(int(_config["menu_tab"]))
-		if bool(_config.get("menu_password", false)):
-			_main._menu.open_join_password_for_test(7777)
+		_main._menu.show_menu(false)
 	else:
 		_main._menu.hide_menu()
 		_main._match.start_match()

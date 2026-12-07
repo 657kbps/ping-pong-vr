@@ -2,21 +2,21 @@
 
 ## Project Overview
 
-Ping Pong VR is a virtual reality table tennis application built on **Godot 4.7.2**, using **OpenXR** for headset and dual-controller tracking, supporting single-player matches against AI, online multiplayer, match scoring, dominant-hand selection, bilingual localization, and a physics test range.
+Ping Pong VR is a single-player virtual reality table tennis application built on **Godot 4.7.2**, using **OpenXR** for headset and dual-controller tracking, supporting matches against a six-tier AI opponent, match scoring, dominant-hand selection, bilingual localization, and a physics test range.
 
 - **Fixed 180 Hz Physics**: Ball dynamics, paddle-ball contacts, and the soft net are implemented exclusively by the **Rust GDExtension** (`pingpong_core` / `godot_bridge`). Jolt Physics is used solely for paddle rigid bodies and controller tracking. No GDScript physics fallback exists; missing native libraries must fail builds or block startup.
 - **Mobile XR Rendering**: Static hall and table surfaces rely on offline Blender Cycles lightmap atlases, runtime static batching, and guarded backface culling. Dynamic balls and paddles use lightweight contact-shadow quads.
 - **Target Frame Rate**: The application requests **90 Hz** (~11.11 ms/frame budget). Requesting 90 Hz from the OpenXR runtime does not imply sustained 90 FPS on target hardware.
 - **Scene Structure**: `scenes/main.tscn` is the runtime entry point; the ball, paddles, player rig, floating menu, and scoreboard UI are instantiated from GDScript. `scenes/arena.tscn` contains the serialized static hall.
 - **Headless Mode**: Used for automated regression testing; full graphical execution requires an active OpenXR runtime.
-- **Internationalization (i18n)**: All user-facing UI, HUD, net notices, and online lobby text are localized via `scripts/i18n.gd` (`I18n`), supporting English (`en`) and Simplified Chinese (`zh`), defaulting to the system locale (`OS.get_locale()`) with fallback to English (`en`).
+- **Internationalization (i18n)**: All user-facing UI, HUD, net notices, and Test Range strings are localized via `scripts/i18n.gd` (`I18n`), supporting English (`en`) and Simplified Chinese (`zh`), defaulting to the system locale (`OS.get_locale()`) with fallback to English (`en`).
 
 ## Repository Structure
 
 ```text
 ping-pong-vr/
 ├── assets/                  # Models, textures, Cycles lightmaps, materials, fonts, audio
-├── scenes/                  # main.tscn, arena.tscn, online_bot.tscn
+├── scenes/                  # main.tscn, arena.tscn
 ├── scripts/                 # All runtime GDScript modules
 ├── shaders/                 # Custom shaders (soft net, flat UI, net reflection)
 ├── addons/pingpong_physics/ # GDExtension descriptor and compiled native libraries
@@ -24,7 +24,7 @@ ping-pong-vr/
 ├── physics_profiles/        # JSON physics parameter profiles and schema
 ├── tests/                   # Godot/Python regression suites, fixtures, local results
 ├── tools/                   # Baking, preview, APK packaging, and device telemetry tools
-├── docs/                    # Build, lighting, physics, multiplayer, and testing docs
+├── docs/                    # Build, lighting, physics, and testing docs
 ├── project.godot            # Godot project and rendering/physics settings
 └── export_presets.cfg       # Android/PICO export preset
 ```
@@ -41,7 +41,6 @@ Local environment and build-output directories must **never be committed or edit
 | `scripts/ai_player.gd` / `scripts/trajectory.gd` | Six-tier AI interception, swing planning, and trajectory prediction |
 | `scripts/game_constants.gd` | Shared dimensions, physics constants, rubber presets, and match rules |
 | `scripts/match_controller.gd` | Single-player serve, scoring, game/match progression, and pause rules |
-| `scripts/online/` | UDP session, server-authoritative match client, PingBall, ADPCM voice, remote proxy; production relay in `relay/` (TypeScript + Biome) |
 | `scripts/room_builder.gd` / `scripts/soft_net.gd` | Static arena assembly and single-mode deformable soft net |
 | `scripts/native_physics.gd` / `rust/` | Sole Rust physics backend and profile loader |
 | `scripts/cycles_static_batching.gd` | Startup static lightmap batching |
@@ -66,10 +65,6 @@ python3 tests/run_tests.py
 python3 tests/run_tests.py --fps 72 90 120
 python3 tests/run_tests.py --suite physics_test --suite ai_test
 
-# Two-process online E2E (one Node.js relay + two independent Godot bot processes)
-# Ensure relay/dist is built first: cd relay && npm run build
-python3 tests/online_two_bot_e2e.py
-
 # Rust workspace unit/property tests
 CARGO_HOME="$PWD/.cargo-cache" cargo test --locked --manifest-path rust/Cargo.toml --workspace
 ```
@@ -84,7 +79,6 @@ On Windows, build the native extension with `py -3 scripts/build_native_physics.
 - **Constants & Profiles**: Shared physical dimensions, speeds, rubber presets, and rule constants belong in `game_constants.gd`; tunable physics parameters belong in schema-v1 JSON under `physics_profiles/`. Avoid duplicating magic numbers across scripts.
 - **Mandatory Native Physics**: Rust is the sole physics path (no GDScript fallback). Any change to `rust/` or `native_physics.gd` requires a full native regression run; `NativePhysics.require_runtime()` must prevent startup if any of the three native classes are unavailable.
 - **Documentation & Localization**: Keep `docs/` synchronized when changing gameplay, build flows, or performance baselines. Write documentation in formal English. Keep all user-facing strings routed through `I18n` (`scripts/i18n.gd`) with parity across `en` and `zh` and English fallback.
-- **Mandatory Two-Process E2E for Multiplayer Changes**: Any change to `scripts/online/`, `relay/`, online menu/HUD flows, post-match/reconnect handling, voice, or wire protocol requires running `python3 tests/online_two_bot_e2e.py` in addition to the Godot online suites (rebuild `relay/` first via `cd relay && npm run build` if `relay/src/` changed). See [docs/online-e2e-testing.md](docs/online-e2e-testing.md).
 - **Hygiene**: Never commit keystores, credentials, APKs, logs, test outputs, or local build artifacts.
 
 ## Performance First
@@ -115,13 +109,11 @@ Run regressions matching the scope of your changes (or the full suite when uncer
 | --- | --- |
 | Documentation only | Verify commands, file paths, links, and configuration consistency |
 | General GDScript / scenes / i18n | `python3 tests/run_tests.py` |
-| Multiplayer / menu entry points | `python3 tests/run_tests.py --suite online_test --suite online_main_test --suite menu_flow_test` + `python3 tests/online_two_bot_e2e.py` (rebuild `relay/` first if `relay/src/` changed) |
+| Menu entry points | `python3 tests/run_tests.py --suite menu_flow_test --suite runtime_test` |
 | Native physics / `rust/` | Build extension + `cargo test` + `python3 tests/run_tests.py` (including `--fps 72 90 120`) |
 | Ball physics, paddles, AI, net | `physics_test`, `hit_lab`, `ai_test`, `soft_net_test`, `net_contact_test` |
 | Rendering, materials, batching, lighting | `cycles_batching_test`, `dynamic_lighting_test`, `net_render_test`, `material_test` |
 | Performance changes | Above relevant suites + 72/90/120 FPS pacing + device or benchmark data |
-
-**Multiplayer E2E Requirement**: Standard Godot online suites execute within a single process and cannot substitute for two-process E2E. Any multiplayer change must run `python3 tests/online_two_bot_e2e.py` serially (do not run concurrently with other Godot suites to avoid CPU contention) and inspect the resulting `tests/results/e2e-two-bot/<timestamp>/summary.md` and `summary.json`.
 
 Before committing, run `git diff --check` and confirm no untracked artifacts (`tests/results/`, `build/`, `dist/`, `.godot/`, APKs, logs, or keystores) are staged. Never hardcode historical pass counts or device metrics in documentation; cite current run logs instead.
 
@@ -129,8 +121,6 @@ Before committing, run `git diff --check` and confirm no untracked artifacts (`t
 
 - [README.md](README.md): Project overview, controls, and quick start
 - [docs/development.md](docs/development.md): Directory boundaries, asset imports, logging, and version control
-- [docs/multiplayer.md](docs/multiplayer.md): Relay startup, room flow, client configuration, and headless bot play
-- [docs/online-e2e-testing.md](docs/online-e2e-testing.md): Two-process E2E scenarios, fault injection, visual/voice probes, and pitfalls
 - [docs/performance.md](docs/performance.md): Static batching, backface culling, lighting budgets, and validation boundaries
 - [docs/native-physics.md](docs/native-physics.md): Rust builds, profile selection, and benchmarks
 - [tests/README.md](tests/README.md): Godot/Python regression suites and device diagnostics
