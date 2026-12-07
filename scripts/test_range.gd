@@ -16,14 +16,14 @@ enum Mode {
 	SERVE,
 }
 
-const MODE_NAMES := [
-	"DROP 30 CM",
-	"DROP 100 CM",
-	"TOPSPIN LOOP",
-	"BACKSPIN FLOAT",
-	"SIDESPIN CURVE",
-	"RALLY FEED",
-	"SERVE PRACTICE",
+const MODE_KEYS := [
+	"lab.drop_30",
+	"lab.drop_100",
+	"lab.topspin",
+	"lab.backspin",
+	"lab.sidespin",
+	"lab.feed",
+	"lab.serve",
 ]
 const DROP_X := -0.72
 const DROP_Z := 0.22
@@ -103,7 +103,7 @@ func _process(delta: float) -> void:
 
 
 func _set_mode(value: int) -> void:
-	mode = wrapi(value, 0, MODE_NAMES.size()) as Mode
+	mode = wrapi(value, 0, MODE_KEYS.size()) as Mode
 	_reset_timer = -1.0
 	_reset_ball()
 	_reset_stats()
@@ -114,7 +114,7 @@ func _set_mode(value: int) -> void:
 	else:
 		_launch_mode()
 	if hud != null:
-		hud.show_toast(MODE_NAMES[mode], 1.2)
+		hud.show_toast(I18n.t(MODE_KEYS[mode]), 1.2)
 	_update_hud()
 
 
@@ -175,24 +175,25 @@ func _reset_stats() -> void:
 func _update_hud() -> void:
 	if hud == null:
 		return
-	var main: String = MODE_NAMES[mode]
+	var mode_name := I18n.t(MODE_KEYS[mode])
+	var main: String = mode_name
 	var sub := ""
 	if mode <= Mode.DROP_100:
 		var target_text := "0.23-0.26" if mode == Mode.DROP_30 else "0.55-0.85"
 		if _bounced:
-			main = "%s   BOUNCE %.2f m" % [MODE_NAMES[mode], _rebound_peak]
-			sub = "Impact %.2f m/s  |  Target %s m" % [_impact_speed, target_text]
+			main = I18n.tf("lab.bounce_fmt", [mode_name, _rebound_peak])
+			sub = I18n.tf("lab.impact_fmt", [_impact_speed, target_text])
 		else:
-			sub = "Falling...  Target %s m" % target_text
+			sub = I18n.tf("lab.falling_fmt", [target_text])
 	else:
 		var ball_speed := 0.0
 		var ball_spin := 0.0
 		if ball != null:
 			ball_speed = ball.velocity.length()
 			ball_spin = ball.spin.length()
-		main = "%s   BALL %.1f m/s" % [MODE_NAMES[mode], ball_speed]
-		sub = "Spin %.0f rad/s  |  Bounces %d" % [ball_spin, _bounces]
-	sub += "  |  A/X mode"
+		main = I18n.tf("lab.ball_fmt", [mode_name, ball_speed])
+		sub = I18n.tf("lab.spin_fmt", [ball_spin, _bounces])
+	sub += "  |  " + I18n.t("lab.mode_hint")
 	hud.set_status(main, sub, Color(0.72, 0.92, 1.0))
 
 

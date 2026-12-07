@@ -45,13 +45,13 @@ const DRAW_ORDER_LABEL := 100
 const DRAW_ORDER_ICON := 110
 const MODAL_PLANE_Z := 0.060
 const MAX_RAY_DISTANCE := 4.5
-const DIFFICULTY_NAMES := AIPlayer.DIFFICULTY_NAMES
-const MATCH_NAMES := ["一局一胜", "五局三胜", "七局四胜"]
+const DIFFICULTY_KEYS := AIPlayer.DIFFICULTY_KEYS
+const MATCH_KEYS := ["match.bo1", "match.bo5", "match.bo7"]
 const MATCH_WINS := [1, 3, 4]
 const HAND_NAMES := ["left", "right"]
-const HAND_LABELS := ["左手", "右手"]
-const PINGBALL_NAMES := ["自动", "开", "关"]
-const VOICE_NAMES := ["开", "关"]
+const HAND_KEYS := ["hand.left", "hand.right"]
+const PINGBALL_KEYS := ["pingball.auto", "pingball.on", "pingball.off"]
+const VOICE_KEYS := ["voice.on", "voice.off"]
 const ROOM_PAGE_SIZE := 5
 const MODE_QUIT_BUTTON := 2
 const ONLINE_RESTART_BUTTON := 0
@@ -78,7 +78,7 @@ const UI_FONT = preload("res://assets/fonts/NotoSansCJKsc-Regular.otf")
 # an option applies it only when main handles a start/online request.
 var difficulty_level: int = 2:
 	set(value):
-		difficulty_level = clampi(value, 1, DIFFICULTY_NAMES.size())
+		difficulty_level = clampi(value, 1, DIFFICULTY_KEYS.size())
 		_refresh_options()
 var games_to_win: int = 1:
 	set(value):
@@ -90,7 +90,7 @@ var hand_name: String = "right":
 		_refresh_options()
 var pingball_mode: int = 0:
 	set(value):
-		pingball_mode = clampi(value, 0, PINGBALL_NAMES.size() - 1)
+		pingball_mode = clampi(value, 0, PINGBALL_KEYS.size() - 1)
 		_refresh_online_options()
 var voice_enabled: bool = true:
 	set(value):
@@ -180,6 +180,9 @@ var _lock_texture: ImageTexture
 var _arrow_left_texture: ImageTexture
 var _arrow_right_texture: ImageTexture
 var _back_arrow_texture: ImageTexture
+var _localized_labels: Array = []
+var _localized_buttons: Array = []
+var _online_result_custom := ""
 
 
 func _ready() -> void:
@@ -238,8 +241,32 @@ func set_relay_endpoint(endpoint: String) -> void:
 
 
 func set_online_result_title(text_value: String) -> void:
+	_online_result_custom = text_value
 	if _online_result_title != null:
-		_online_result_title.text = text_value if not text_value.is_empty() else "比赛结束"
+		_online_result_title.text = text_value if not text_value.is_empty() else I18n.t("notice.match_lost")
+
+
+func refresh_locale() -> void:
+	for entry in _localized_labels:
+		var label: Label3D = entry["label"]
+		if is_instance_valid(label):
+			label.text = I18n.t(entry["key"])
+	for button in _localized_buttons:
+		var key := str(button.get("caption_key", ""))
+		if not key.is_empty():
+			var translated := I18n.t(key)
+			button["caption"] = translated
+			var label: Label3D = button.get("label")
+			if is_instance_valid(label):
+				label.text = translated
+	if not _online_result_custom.is_empty():
+		set_online_result_title(_online_result_custom)
+	elif _online_result_title != null:
+		_online_result_title.text = I18n.t("notice.match_lost")
+	_refresh_options()
+	_refresh_online_options()
+	_rebuild_room_rows()
+	_refresh_join_status()
 
 
 func show_menu(restarting: bool = false, page: int = -1) -> void:
@@ -338,7 +365,7 @@ func cycle_option(row: int, direction: int) -> void:
 	var step := signi(direction)
 	match row:
 		0:
-			difficulty_level = wrapi(difficulty_level - 1 + step, 0, DIFFICULTY_NAMES.size()) + 1
+			difficulty_level = wrapi(difficulty_level - 1 + step, 0, DIFFICULTY_KEYS.size()) + 1
 		1:
 			var index := MATCH_WINS.find(games_to_win)
 			games_to_win = MATCH_WINS[wrapi(index + step, 0, MATCH_WINS.size())]
@@ -361,7 +388,7 @@ func cycle_online_option(row: int, direction: int) -> void:
 			# Password is edited through the password dialog, not arrow cycling.
 			pass
 		3:
-			pingball_mode = wrapi(pingball_mode + step, 0, PINGBALL_NAMES.size())
+			pingball_mode = wrapi(pingball_mode + step, 0, PINGBALL_KEYS.size())
 		4:
 			voice_enabled = not voice_enabled
 	_diag("OPTION_CHANGED", "row=%d direction=%d after=%s" % [row, direction, _menu_state_text()])
@@ -543,25 +570,29 @@ func _show_page(page: int) -> void:
 func _refresh_options() -> void:
 	if _option_labels.size() != 3:
 		return
-	_option_labels[0].text = DIFFICULTY_NAMES[difficulty_level - 1]
-	_option_labels[1].text = MATCH_NAMES[MATCH_WINS.find(games_to_win)]
-	_option_labels[2].text = HAND_LABELS[HAND_NAMES.find(hand_name)]
+	_option_labels[0].text = I18n.t(DIFFICULTY_KEYS[difficulty_level - 1])
+	_option_labels[1].text = I18n.t(MATCH_KEYS[MATCH_WINS.find(games_to_win)])
+	_option_labels[2].text = I18n.t(HAND_KEYS[HAND_NAMES.find(hand_name)])
 	if _title != null:
-		_title.text = "暂停 · 游戏设置" if _restarting else "游戏设置"
+		_title.text = I18n.t("menu.single_title_paused") if _restarting else I18n.t("menu.single_title")
 	if _start_label != null:
-		_start_label.text = "重新开始" if _restarting else "开始游戏"
+		var start_text := I18n.t("menu.restart") if _restarting else I18n.t("menu.start")
+		_start_label.text = start_text
+		for button in _page_buttons.get(Page.SINGLE, []):
+			if button.get("label") == _start_label:
+				button["caption"] = start_text
 	_refresh_online_options()
 
 
 func _refresh_online_options() -> void:
 	if _online_option_labels.size() != 4:
 		return
-	_online_option_labels[0].text = MATCH_NAMES[MATCH_WINS.find(games_to_win)]
-	_online_option_labels[1].text = HAND_LABELS[HAND_NAMES.find(hand_name)]
-	_online_option_labels[2].text = PINGBALL_NAMES[pingball_mode]
-	_online_option_labels[3].text = VOICE_NAMES[0 if voice_enabled else 1]
+	_online_option_labels[0].text = I18n.t(MATCH_KEYS[MATCH_WINS.find(games_to_win)])
+	_online_option_labels[1].text = I18n.t(HAND_KEYS[HAND_NAMES.find(hand_name)])
+	_online_option_labels[2].text = I18n.t(PINGBALL_KEYS[pingball_mode])
+	_online_option_labels[3].text = I18n.t(VOICE_KEYS[0 if voice_enabled else 1])
 	if _online_title != null:
-		_online_title.text = "联机游戏"
+		_online_title.text = I18n.t("menu.online_title")
 	_refresh_create_password()
 
 
@@ -569,11 +600,11 @@ func _refresh_create_password() -> void:
 	if _create_password_label == null:
 		return
 	if room_password.is_empty():
-		_create_password_label.text = "无密码"
+		_create_password_label.text = I18n.t("menu.password_none")
 	elif _password_editing and _password_mode == "create":
 		_create_password_label.text = _masked_password(room_password)
 	else:
-		_create_password_label.text = "已设置密码"
+		_create_password_label.text = I18n.t("menu.password_set")
 
 
 func _set_online_tab(tab: int) -> void:
@@ -714,7 +745,7 @@ func _request_room_list(force: bool) -> void:
 			_room_list_pending = true
 			_room_list_pending_since_us = now
 		if _room_list.size() == 0 and _room_list_status.is_empty():
-			_room_list_status = "正在获取房间列表…"
+			_room_list_status = I18n.t("menu.fetching_rooms")
 			_refresh_join_status()
 
 
@@ -728,7 +759,7 @@ func _update_lobby_poll() -> void:
 	var now := Time.get_ticks_usec()
 	if _room_list_pending and now - _room_list_pending_since_us > 3_000_000:
 		_room_list_pending = false
-		_room_list_status = "无法连接中继 · 点击刷新重试"
+		_room_list_status = I18n.t("menu.relay_unreachable")
 		_refresh_join_status()
 	if now >= _room_list_next_us:
 		_request_room_list(false)
@@ -746,7 +777,7 @@ func _on_room_list_received(rooms: Array) -> void:
 			"has_password": bool(entry.get("has_password", false)),
 			"players": clampi(int(entry.get("players", 1)), 1, 2)})
 	_room_list_pending = false
-	_room_list_status = "共 %d 个可用房间" % next.size() if not next.is_empty() else ""
+	_room_list_status = I18n.tf("menu.rooms_found", [next.size()]) if not next.is_empty() else ""
 	if next == previous:
 		_refresh_join_status()
 		return
@@ -791,16 +822,17 @@ func _rebuild_room_rows() -> void:
 
 func _add_room_row(parent: Node3D, entry: Dictionary, row_y: float) -> void:
 	var room_code := int(entry.get("code", 0))
+	var caption := I18n.tf("menu.room_row", [room_code])
 	var mesh := _add_rounded_rect(parent, "Room%d" % room_code, Vector2(0.0, row_y),
 			Vector2(0.90, 0.080), COLOR_SURFACE, 0.022, DRAW_ORDER_CONTROL)
-	var label := _add_label(parent, "房间 %04d" % room_code, Vector2(-0.20, row_y), 20,
+	var label := _add_label(parent, caption, Vector2(-0.20, row_y), 20,
 			COLOR_TEXT)
 	_add_label(parent, "%d/2" % int(entry.get("players", 1)),
 			Vector2(0.26, row_y), 14, COLOR_TEXT_MUTED)
 	var material: ShaderMaterial = mesh.material_override
 	var button := {"bounds": Rect2(Vector2(-0.45, row_y - 0.040), Vector2(0.90, 0.080)),
 		"material": material, "action": "join_room", "row": -1, "direction": 0,
-		"caption": "房间 %04d" % room_code, "node": mesh, "label": label,
+		"caption": caption, "node": mesh, "label": label,
 		"room": room_code, "base_color": COLOR_SURFACE,
 		"hover_color": COLOR_SURFACE_HOVER}
 	_online_join_buttons.append(button)
@@ -814,9 +846,9 @@ func _refresh_join_status() -> void:
 	if not _room_list_status.is_empty():
 		_room_status_label.text = _room_list_status
 	elif _room_list.is_empty():
-		_room_status_label.text = "暂无可用房间 · 点击刷新"
+		_room_status_label.text = I18n.t("menu.rooms_empty_hint")
 	else:
-		_room_status_label.text = "点击房间即可加入"
+		_room_status_label.text = I18n.t("menu.rooms_select_hint")
 
 
 func _add_lock_icon(parent: Node3D, center: Vector2) -> void:
@@ -862,7 +894,7 @@ func _build_password_dialog() -> void:
 			Vector2(1.22, 1.12), Color(0.04, 0.045, 0.055), 0.034, DRAW_ORDER_PANEL)
 	_add_rounded_rect(_password_modal, "PasswordBackdrop", Vector2.ZERO,
 			Vector2(1.18, 1.08), COLOR_MODAL, 0.030, DRAW_ORDER_TRACK)
-	_password_modal_title = _add_label(_password_modal, "设置房间密码", Vector2(0.0, 0.30), 28,
+	_password_modal_title = _add_label(_password_modal, I18n.t("menu.password_set_title"), Vector2(0.0, 0.30), 28,
 			COLOR_TEXT)
 	_password_modal_room = _add_label(_password_modal, "", Vector2(0.0, 0.225), 17,
 			COLOR_TEXT_MUTED)
@@ -876,9 +908,11 @@ func _build_password_dialog() -> void:
 			COLOR_TEXT_MUTED)
 	_password_buttons.clear()
 	_add_button(_password_modal, _password_buttons, "PasswordCancel", Vector2(-0.17, -0.28),
-			Vector2(0.28, 0.085), "取消", 18, "password_cancel")
+			Vector2(0.28, 0.085), I18n.t("menu.cancel"), 18, "password_cancel", -1, 0,
+			COLOR_SURFACE, COLOR_SURFACE_HOVER, -1.0, "menu.cancel")
 	_add_button(_password_modal, _password_buttons, "PasswordConfirm", Vector2(0.17, -0.28),
-			Vector2(0.28, 0.085), "确认", 18, "password_confirm")
+			Vector2(0.28, 0.085), I18n.t("menu.confirm"), 18, "password_confirm", -1, 0,
+			COLOR_SURFACE, COLOR_SURFACE_HOVER, -1.0, "menu.confirm")
 
 	_password_input_layer = CanvasLayer.new()
 	_password_input_layer.name = "PasswordKeyboardLayer"
@@ -923,11 +957,11 @@ func _open_password_input(mode: String, room_code: int, error: String) -> void:
 	if _page == Page.ONLINE and _online_page != null:
 		_online_page.visible = false
 	_password_modal.visible = true
-	_password_modal_title.text = "设置房间密码" if mode == "create" else "输入房间密码"
-	_password_modal_room.text = "留空表示不设置密码" if mode == "create" \
-			else "房间 %04d 已设置密码" % room_code
-	_password_modal_hint.text = "最多 %d 个字符 · 使用系统键盘输入" % OnlineProtocol.MAX_PASSWORD_LENGTH if mode == "create" \
-			else "输入密码后点击确认加入"
+	_password_modal_title.text = I18n.t("menu.password_set_title") if mode == "create" else I18n.t("menu.password_enter_title")
+	_password_modal_room.text = I18n.t("menu.password_optional_desc") if mode == "create" \
+			else I18n.tf("menu.password_required_desc", [room_code])
+	_password_modal_hint.text = I18n.tf("menu.password_create_hint", [OnlineProtocol.MAX_PASSWORD_LENGTH]) if mode == "create" \
+			else I18n.t("menu.password_join_hint")
 	_password_input.text = _password_draft
 	_password_input_layer.visible = true
 	_password_input.grab_focus()
@@ -978,7 +1012,7 @@ func _on_password_text_changed(new_text: String) -> void:
 		_password_input.caret_column = sanitized.length()
 	if _password_modal_field != null:
 		_password_modal_field.text = _masked_password(sanitized) if not sanitized.is_empty() \
-				else ("无密码（可留空）" if _password_mode == "create" else "")
+				else (I18n.t("menu.password_empty_field") if _password_mode == "create" else "")
 	if _password_modal_error != null and not _password_modal_error.text.is_empty():
 		_password_modal_error.text = ""
 	_password_draft = sanitized
@@ -1001,7 +1035,7 @@ func _confirm_password() -> void:
 	if _password_mode != "join" or _password_room < 1000 or _password_room > 9999:
 		return
 	if value.is_empty() and _room_has_password(_password_room):
-		_password_modal_error.text = "请输入房间密码"
+		_password_modal_error.text = I18n.t("menu.password_enter_error")
 		return
 	_emit_join(_password_room, value)
 
@@ -1047,14 +1081,19 @@ func _build_mode_page(page: Node3D) -> void:
 	var buttons: Array = []
 	_add_rounded_rect(page, "ModePanel", Vector2.ZERO, MODE_PANEL_SIZE, COLOR_PANEL,
 			0.035, DRAW_ORDER_PANEL)
-	_add_label(page, "Ping Pong VR", Vector2(0.0, 0.26), 32, COLOR_TEXT)
-	_add_label(page, "选择游戏模式", Vector2(0.0, 0.19), 17, COLOR_TEXT_MUTED)
+	_add_label(page, I18n.t("menu.title"), Vector2(0.0, 0.26), 32, COLOR_TEXT,
+			HORIZONTAL_ALIGNMENT_CENTER, "menu.title")
+	_add_label(page, I18n.t("menu.select_mode"), Vector2(0.0, 0.19), 17, COLOR_TEXT_MUTED,
+			HORIZONTAL_ALIGNMENT_CENTER, "menu.select_mode")
 	_add_button(page, buttons, "SinglePlayer", Vector2(0.0, 0.05), Vector2(0.92, 0.13),
-			"单人游戏", 27, "mode_single")
+			I18n.t("menu.mode_single"), 27, "mode_single", -1, 0,
+			COLOR_SURFACE, COLOR_SURFACE_HOVER, -1.0, "menu.mode_single")
 	_add_button(page, buttons, "OnlinePlay", Vector2(0.0, -0.10), Vector2(0.92, 0.13),
-			"联机游戏", 27, "mode_online")
+			I18n.t("menu.mode_online"), 27, "mode_online", -1, 0,
+			COLOR_SURFACE, COLOR_SURFACE_HOVER, -1.0, "menu.mode_online")
 	_add_button(page, buttons, "QuitGame", Vector2(0.0, -0.25), Vector2(0.92, 0.11),
-			"退出游戏", 27, "mode_quit")
+			I18n.t("menu.mode_quit"), 27, "mode_quit", -1, 0,
+			COLOR_SURFACE, COLOR_SURFACE_HOVER, -1.0, "menu.mode_quit")
 	_page_buttons[Page.MODE] = buttons
 
 
@@ -1062,15 +1101,15 @@ func _build_single_page(page: Node3D) -> void:
 	var buttons: Array = []
 	_add_rounded_rect(page, "SinglePanel", Vector2.ZERO, PANEL_SIZE, COLOR_PANEL,
 			0.035, DRAW_ORDER_PANEL)
-	_title = _add_label(page, "游戏设置", Vector2(0.0, 0.34), 31, COLOR_TEXT)
-	var row_names := ["AI 级别", "赛制", "常用手"]
+	_title = _add_label(page, I18n.t("menu.single_title"), Vector2(0.0, 0.34), 31, COLOR_TEXT)
+	var row_keys := ["menu.row_ai_level", "menu.row_match_format", "menu.row_hand"]
 	for row in range(3):
 		var row_y := 0.16 - float(row) * 0.145
 		_add_rounded_rect(page, "OptionRow%d" % row, Vector2(OPTION_CONTROL_CENTER, row_y),
 				Vector2(OPTION_CONTROL_WIDTH, OPTION_CAPSULE_HEIGHT), COLOR_SURFACE_DIM,
 				OPTION_CAPSULE_HEIGHT * 0.5, DRAW_ORDER_TRACK)
-		_add_label(page, row_names[row], Vector2(-CONTENT_HALF_WIDTH, row_y), 19,
-				COLOR_TEXT_MUTED, HORIZONTAL_ALIGNMENT_LEFT)
+		_add_label(page, I18n.t(row_keys[row]), Vector2(-CONTENT_HALF_WIDTH, row_y), 19,
+				COLOR_TEXT_MUTED, HORIZONTAL_ALIGNMENT_LEFT, row_keys[row])
 		_add_icon_button(page, buttons, "Previous%d" % row, Vector2(-0.1825, row_y),
 				OPTION_BUTTON_DIAMETER, "cycle_option", -1, row, -1)
 		_option_labels.append(_add_label(page, "", Vector2(OPTION_CONTROL_CENTER, row_y), 26,
@@ -1078,7 +1117,7 @@ func _build_single_page(page: Node3D) -> void:
 		_add_icon_button(page, buttons, "Next%d" % row, Vector2(0.4025, row_y),
 				OPTION_BUTTON_DIAMETER, "cycle_option", 1, row, 1)
 	_start_label = _add_button(page, buttons, "Start", Vector2(0.0, -0.36),
-			Vector2(0.92, 0.115), "开始游戏", 25, "single_start", -1, 0,
+			Vector2(0.92, 0.115), I18n.t("menu.start"), 25, "single_start", -1, 0,
 			COLOR_ACCENT, COLOR_ACCENT_HOVER)
 	_add_icon_button(page, buttons, "Back", Vector2(-0.40, 0.34), 0.10,
 			"single_back", 0)
@@ -1088,7 +1127,8 @@ func _build_single_page(page: Node3D) -> void:
 func _build_online_page(page: Node3D) -> void:
 	_add_rounded_rect(page, "OnlinePanel", Vector2.ZERO, ONLINE_PANEL_SIZE,
 			COLOR_PANEL, 0.035, DRAW_ORDER_PANEL)
-	_online_title = _add_label(page, "联机游戏", Vector2(0.0, 0.53), 30, COLOR_TEXT)
+	_online_title = _add_label(page, I18n.t("menu.online_title"), Vector2(0.0, 0.53), 30, COLOR_TEXT,
+			HORIZONTAL_ALIGNMENT_CENTER, "menu.online_title")
 	_online_common_buttons.clear()
 	_add_icon_button(page, _online_common_buttons, "Back", Vector2(-0.40, 0.53), 0.10,
 			"online_back", 0)
@@ -1096,12 +1136,12 @@ func _build_online_page(page: Node3D) -> void:
 			COLOR_TRACK, 0.022, DRAW_ORDER_TRACK)
 	# 0.011 padding on every side of each tab inside the 0.92 x 0.10 track.
 	_add_button(page, _online_common_buttons, "TabCreate", Vector2(-0.22725, 0.34),
-			Vector2(0.4435, 0.078), "创建房间", 17, "online_tab_create", -1, 0,
-			COLOR_TRACK, COLOR_SURFACE_HOVER)
+			Vector2(0.4435, 0.078), I18n.t("menu.tab_create"), 17, "online_tab_create", -1, 0,
+			COLOR_TRACK, COLOR_SURFACE_HOVER, -1.0, "menu.tab_create")
 	_online_tab_create_button = _online_common_buttons[-1]
 	_add_button(page, _online_common_buttons, "TabJoin", Vector2(0.22725, 0.34),
-			Vector2(0.4435, 0.078), "加入房间", 17, "online_tab_join", -1, 0,
-			COLOR_TRACK, COLOR_SURFACE_HOVER)
+			Vector2(0.4435, 0.078), I18n.t("menu.tab_join"), 17, "online_tab_join", -1, 0,
+			COLOR_TRACK, COLOR_SURFACE_HOVER, -1.0, "menu.tab_join")
 	_online_tab_join_button = _online_common_buttons[-1]
 
 	_online_create_root = Node3D.new()
@@ -1110,14 +1150,14 @@ func _build_online_page(page: Node3D) -> void:
 	_online_create_buttons.clear()
 	_online_option_labels.clear()
 	var row_y := [0.20, 0.055, -0.09, -0.235, -0.37]
-	_add_option_row(_online_create_root, _online_create_buttons, "赛制", row_y[0], 0)
-	_add_option_row(_online_create_root, _online_create_buttons, "常用手", row_y[1], 1)
+	_add_option_row(_online_create_root, _online_create_buttons, "menu.row_match_format", row_y[0], 0)
+	_add_option_row(_online_create_root, _online_create_buttons, "menu.row_hand", row_y[1], 1)
 	_add_password_row(_online_create_root, _online_create_buttons, -0.09)
-	_add_option_row(_online_create_root, _online_create_buttons, "PingBall", row_y[3], 3)
-	_add_option_row(_online_create_root, _online_create_buttons, "语音", row_y[4], 4)
+	_add_option_row(_online_create_root, _online_create_buttons, "menu.row_pingball", row_y[3], 3)
+	_add_option_row(_online_create_root, _online_create_buttons, "menu.row_voice", row_y[4], 4)
 	_add_button(_online_create_root, _online_create_buttons, "CreateRoom",
-			Vector2(0.0, -0.50), Vector2(0.92, 0.095), "创建房间", 22, "create_room",
-			-1, 0, COLOR_ACCENT, COLOR_ACCENT_HOVER)
+			Vector2(0.0, -0.50), Vector2(0.92, 0.095), I18n.t("menu.create_room"), 22, "create_room",
+			-1, 0, COLOR_ACCENT, COLOR_ACCENT_HOVER, -1.0, "menu.create_room")
 
 	_online_join_root = Node3D.new()
 	_online_join_root.name = "JoinTab"
@@ -1127,12 +1167,13 @@ func _build_online_page(page: Node3D) -> void:
 	_room_list_root = Node3D.new()
 	_room_list_root.name = "RoomList"
 	_online_join_root.add_child(_room_list_root)
-	_room_empty_label = _add_label(_online_join_root, "暂无可用房间", Vector2(0.0, -0.02),
-			18, COLOR_TEXT_MUTED)
+	_room_empty_label = _add_label(_online_join_root, I18n.t("menu.no_rooms"), Vector2(0.0, -0.02),
+			18, COLOR_TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER, "menu.no_rooms")
 	_online_join_buttons.clear()
 	_online_join_control_buttons.clear()
 	_add_button(_online_join_root, _online_join_control_buttons, "RefreshRooms",
-			Vector2(-0.33, -0.405), Vector2(0.22, 0.070), "刷新", 15, "refresh_rooms")
+			Vector2(-0.33, -0.405), Vector2(0.22, 0.070), I18n.t("menu.refresh"), 15, "refresh_rooms",
+			-1, 0, COLOR_SURFACE, COLOR_SURFACE_HOVER, -1.0, "menu.refresh")
 	_add_icon_button(_online_join_root, _online_join_control_buttons, "PrevPage",
 			Vector2(0.02, -0.405), 0.065, "room_page_prev", -1)
 	_room_prev_button = _online_join_control_buttons[-1]
@@ -1141,19 +1182,19 @@ func _build_online_page(page: Node3D) -> void:
 	_add_icon_button(_online_join_root, _online_join_control_buttons, "NextPage",
 			Vector2(0.26, -0.405), 0.065, "room_page_next", 1)
 	_room_next_button = _online_join_control_buttons[-1]
-	_room_status_label = _add_label(_online_join_root, "正在获取房间列表…", Vector2(0.0, -0.575),
+	_room_status_label = _add_label(_online_join_root, I18n.t("menu.fetching_rooms"), Vector2(0.0, -0.575),
 			13, COLOR_TEXT_MUTED)
 	_refresh_online_tab_styles()
 	_set_online_tab(OnlineTab.CREATE)
 
 
-func _add_option_row(parent: Node3D, buttons: Array, caption: String, row_y: float,
+func _add_option_row(parent: Node3D, buttons: Array, caption_key: String, row_y: float,
 		row: int) -> void:
 	_add_rounded_rect(parent, "OptionRow%d" % row, Vector2(OPTION_CONTROL_CENTER, row_y),
 			Vector2(OPTION_CONTROL_WIDTH, OPTION_CAPSULE_HEIGHT), COLOR_SURFACE_DIM,
 			OPTION_CAPSULE_HEIGHT * 0.5, DRAW_ORDER_TRACK)
-	_add_label(parent, caption, Vector2(-CONTENT_HALF_WIDTH, row_y), 18,
-			COLOR_TEXT_MUTED, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(parent, I18n.t(caption_key), Vector2(-CONTENT_HALF_WIDTH, row_y), 18,
+			COLOR_TEXT_MUTED, HORIZONTAL_ALIGNMENT_LEFT, caption_key)
 	_add_icon_button(parent, buttons, "Prev%d" % row, Vector2(-0.1825, row_y),
 			OPTION_BUTTON_DIAMETER, "online_cycle", -1, row, -1)
 	_online_option_labels.append(_add_label(parent, "", Vector2(OPTION_CONTROL_CENTER, row_y), 21,
@@ -1163,11 +1204,11 @@ func _add_option_row(parent: Node3D, buttons: Array, caption: String, row_y: flo
 
 
 func _add_password_row(parent: Node3D, buttons: Array, row_y: float) -> void:
-	_add_label(parent, "房间密码", Vector2(-CONTENT_HALF_WIDTH, row_y), 18,
-			COLOR_TEXT_MUTED, HORIZONTAL_ALIGNMENT_LEFT)
+	_add_label(parent, I18n.t("menu.row_password"), Vector2(-CONTENT_HALF_WIDTH, row_y), 18,
+			COLOR_TEXT_MUTED, HORIZONTAL_ALIGNMENT_LEFT, "menu.row_password")
 	_create_password_label = _add_button(parent, buttons, "EditPassword",
 			Vector2(OPTION_CONTROL_CENTER, row_y), Vector2(OPTION_CONTROL_WIDTH, OPTION_CAPSULE_HEIGHT),
-			"无密码", 18, "edit_password", -1, 0, COLOR_SURFACE_DIM, COLOR_SURFACE_HOVER,
+			I18n.t("menu.password_none"), 18, "edit_password", -1, 0, COLOR_SURFACE_DIM, COLOR_SURFACE_HOVER,
 			OPTION_CAPSULE_HEIGHT * 0.5)
 
 
@@ -1175,13 +1216,17 @@ func _build_online_result_page(page: Node3D) -> void:
 	var buttons: Array = []
 	_add_rounded_rect(page, "OnlineResultPanel", Vector2.ZERO, RESULT_PANEL_SIZE,
 			COLOR_PANEL, 0.035, DRAW_ORDER_PANEL)
-	_online_result_title = _add_label(page, "比赛结束", Vector2(0.0, 0.22), 31, COLOR_TEXT)
-	_add_label(page, "本局已结束", Vector2(0.0, 0.15), 16, COLOR_TEXT_MUTED)
+	_online_result_title = _add_label(page, I18n.t("notice.match_lost"), Vector2(0.0, 0.22), 31, COLOR_TEXT)
+	_add_label(page, I18n.t("menu.online_result_subtitle"), Vector2(0.0, 0.15), 16, COLOR_TEXT_MUTED,
+			HORIZONTAL_ALIGNMENT_CENTER, "menu.online_result_subtitle")
 	_add_button(page, buttons, "RestartOnline", Vector2(0.0, 0.03), Vector2(0.92, 0.12),
-			"重新开始", 24, "online_restart")
+			I18n.t("menu.online_rematch"), 24, "online_restart", -1, 0,
+			COLOR_SURFACE, COLOR_SURFACE_HOVER, -1.0, "menu.online_rematch")
 	_add_button(page, buttons, "LeaveOnlineRoom", Vector2(0.0, -0.13), Vector2(0.92, 0.12),
-			"退出房间", 24, "online_leave")
-	_add_label(page, "重新开始需要双方确认", Vector2(0.0, -0.25), 14, COLOR_TEXT_MUTED)
+			I18n.t("menu.online_leave_room"), 24, "online_leave", -1, 0,
+			COLOR_SURFACE, COLOR_SURFACE_HOVER, -1.0, "menu.online_leave_room")
+	_add_label(page, I18n.t("menu.online_rematch_hint"), Vector2(0.0, -0.25), 14, COLOR_TEXT_MUTED,
+			HORIZONTAL_ALIGNMENT_CENTER, "menu.online_rematch_hint")
 	_page_buttons[Page.ONLINE_RESULT] = buttons
 
 
@@ -1189,7 +1234,7 @@ func _add_button(parent: Node3D, buttons: Array, node_name: String, center: Vect
 		size: Vector2, caption: String, font_size: int = 20, action: String = "",
 		row: int = -1, direction: int = 0,
 		base_color: Color = COLOR_SURFACE, hover_color: Color = COLOR_SURFACE_HOVER,
-		radius: float = -1.0) -> Label3D:
+		radius: float = -1.0, caption_key: String = "") -> Label3D:
 	var corner_radius := minf(size.y * 0.28, 0.022) if radius < 0.0 else radius
 	var mesh := _add_rounded_rect(parent, node_name, center, size, base_color,
 			corner_radius, DRAW_ORDER_CONTROL)
@@ -1198,6 +1243,9 @@ func _add_button(parent: Node3D, buttons: Array, node_name: String, center: Vect
 		"material": mesh.material_override, "action": action, "row": row,
 		"direction": direction, "caption": caption, "node": mesh, "label": label,
 		"base_color": base_color, "hover_color": hover_color}
+	if not caption_key.is_empty():
+		button["caption_key"] = caption_key
+		_localized_buttons.append(button)
 	buttons.append(button)
 	return label
 
@@ -1323,7 +1371,8 @@ func _add_rounded_rect(parent: Node3D, node_name: String, center: Vector2, size:
 
 
 func _add_label(parent: Node3D, caption: String, at: Vector2, size: int,
-		color: Color, alignment: int = HORIZONTAL_ALIGNMENT_CENTER) -> Label3D:
+		color: Color, alignment: int = HORIZONTAL_ALIGNMENT_CENTER,
+		loc_key: String = "") -> Label3D:
 	var label := Label3D.new()
 	label.text = caption
 	label.font = _font
@@ -1338,6 +1387,8 @@ func _add_label(parent: Node3D, caption: String, at: Vector2, size: int,
 	label.horizontal_alignment = alignment as HorizontalAlignment
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	parent.add_child(label)
+	if not loc_key.is_empty():
+		_localized_labels.append({"label": label, "key": loc_key})
 	return label
 
 

@@ -5,6 +5,14 @@ signal serve_launched(origin: Vector3, velocity: Vector3, spin: Vector3)
 signal decision(event: String, details: String)
 
 # Shared with the menu. Frequencies are perception/planning Hz; motion stays at 180 Hz.
+const DIFFICULTY_KEYS := [
+	"difficulty.beginner",
+	"difficulty.normal",
+	"difficulty.amateur",
+	"difficulty.pro",
+	"difficulty.master",
+	"difficulty.unbeatable",
+]
 const DIFFICULTY_NAMES := ["入门", "普通", "业余", "专业", "大师", "不可战胜"]
 const PRESETS := [
 	{"speed": 3.55, "reaction": 0.175, "hz": 36.0, "bat": 2.9, "rubber": "soft"},
@@ -167,7 +175,7 @@ func _apply_difficulty_rubber() -> void:
 
 
 func get_difficulty_name() -> String:
-	return DIFFICULTY_NAMES[difficulty - 1]
+	return I18n.t(DIFFICULTY_KEYS[difficulty - 1])
 
 
 func get_difficulty() -> int:

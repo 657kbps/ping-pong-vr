@@ -351,7 +351,7 @@ func _on_pause_requested() -> void:
 				OnlineMatch.Phase.WELCOME, OnlineMatch.Phase.PAUSED]):
 			_leave_online()
 		elif _hud != null:
-			_hud.show_reason("联机中无法暂停", 1.4, Color(0.94, 0.88, 0.72))
+			_hud.show_reason(I18n.t("online.cannot_pause"), 1.4, Color(0.94, 0.88, 0.72))
 		return
 	if _match != null:
 		_match.toggle_pause()
@@ -379,14 +379,14 @@ func _on_online_restart_requested() -> void:
 		# Keep the only two valid post-match choices on screen; a transient
 		# toast would be hidden behind the persistent result notice.
 		if _hud != null:
-			_hud.set_sub_status("对手已离开，无法重新开始")
+			_hud.set_sub_status(I18n.t("online.opponent_left_no_rematch"))
 			_hud.set_notice_above_menu(true)
 		if _menu != null:
 			_menu.show_menu(false, GameMenu.Page.ONLINE_RESULT)
 		return
 	if _hud != null:
 		_hud.set_notice_above_menu(false)
-		_hud.set_sub_status("等待对手开始新一局")
+		_hud.set_sub_status(I18n.t("online.waiting_rematch"))
 	_sound.play_ui_click()
 
 
@@ -476,14 +476,15 @@ func _start_online(create: bool, wins: int, hand_name: String, password: String,
 	_online_match.match_finished.connect(_on_online_match_finished)
 	_online_match.match_restarted.connect(_on_online_match_restarted)
 
-	_hud.show_status("连接中", "房间 %s" % ("自动分配" if create else "%04d" % room_code),
+	_hud.show_status(I18n.t("online.connecting"),
+			I18n.t("online.room_auto") if create else I18n.tf("online.room_code", [room_code]),
 			Color(0.75, 0.9, 1.0))
 	var relay_host := str(config["host"])
 	var relay_port := int(config["port"])
 	var connected_ok: bool = _online_session.create_room(relay_host, relay_port, password) if create \
 			else _online_session.join_room(relay_host, relay_port, room_code, password)
 	if not connected_ok:
-		_fail_online("无法连接中继")
+		_fail_online(I18n.t("online.error_relay_connect"))
 
 
 func _online_relay_config() -> Dictionary:
@@ -506,9 +507,10 @@ func _on_online_room_joined(slot: int, joined_room: int, peer_present: bool) -> 
 	_online_match.set_local_slot(slot)
 	_remote_player.set_visible_state(peer_present)
 	if peer_present:
-		_hud.show_status("已连接", "等待双方准备，由服务器开始", Color(0.75, 0.9, 1.0))
+		_hud.show_status(I18n.t("online.connected"), I18n.t("online.waiting_ready_server"), Color(0.75, 0.9, 1.0))
 	else:
-		_hud.show_status("等待对手", "房间 %04d · 等待对手在房间列表加入" % joined_room,
+		_hud.show_status(I18n.t("online.waiting_opponent"),
+				I18n.tf("online.waiting_opponent_list", [joined_room]),
 				Color(0.75, 0.9, 1.0))
 	# Send READY even before the peer appears. The server stores it; this avoids
 	# a lost PEER_JOINED control packet deadlocking the lobby.
@@ -520,7 +522,7 @@ func _on_online_peer_joined() -> void:
 	if not online_mode or _remote_player == null or _online_match == null:
 		return
 	_remote_player.set_visible_state(true)
-	_hud.show_status("已连接", "等待服务器开始", Color(0.75, 0.9, 1.0))
+	_hud.show_status(I18n.t("online.connected"), I18n.t("online.waiting_server_start"), Color(0.75, 0.9, 1.0))
 	_online_match.send_ready()
 
 
@@ -529,10 +531,11 @@ func _on_online_ready(_slot: int) -> void:
 	if not online_mode or _hud == null:
 		return
 	if _online_match != null and _online_match.phase == OnlineMatch.Phase.WAITING:
-		_hud.show_status("已连接", "房间 %04d · 对手已准备" % _online_session.room_code,
+		_hud.show_status(I18n.t("online.connected"),
+				I18n.tf("online.opponent_ready_room", [_online_session.room_code]),
 				Color(0.75, 0.9, 1.0))
 	else:
-		_hud.set_sub_status("对手已准备")
+		_hud.set_sub_status(I18n.t("online.opponent_ready"))
 
 
 func _on_online_reconnected(slot: int, joined_room: int, peer_present: bool) -> void:
@@ -546,16 +549,17 @@ func _on_online_reconnected(slot: int, joined_room: int, peer_present: bool) -> 
 			or _online_match._server_phase == OnlineMatch.Phase.GAME_OVER:
 		# Do not auto-send READY after the result: that would turn a reconnect
 		# into an unintended rematch request.
-		_hud.set_sub_status("已重连")
+		_hud.set_sub_status(I18n.t("online.reconnected_sub"))
 		return
-	_hud.show_status("已重连", "等待服务器恢复比赛", Color(0.3, 0.95, 0.4), 0.0)
+	_hud.show_status(I18n.t("online.reconnected"), I18n.t("online.waiting_server_resume"), Color(0.3, 0.95, 0.4), 0.0)
 	_online_match.send_ready()
 
 
 func _on_online_reconnecting(attempt: int) -> void:
 	_net_diag("RECONNECTING", "attempt=%d" % attempt)
 	if online_mode and _hud != null:
-		_hud.show_status("重连中", "第 %d 次尝试" % attempt, Color(1.0, 0.62, 0.25), 0.0)
+		_hud.show_status(I18n.t("online.reconnecting"),
+				I18n.tf("online.reconnect_attempt", [attempt]), Color(1.0, 0.62, 0.25), 0.0)
 
 
 func _on_online_peer_disconnected(grace_ms: int) -> void:
@@ -565,18 +569,19 @@ func _on_online_peer_disconnected(grace_ms: int) -> void:
 	if _online_match != null and _online_match.phase == OnlineMatch.Phase.GAME_OVER:
 		# The result stays final. Let the player know a rematch is no longer
 		# available, but keep the room menu reachable so they can leave.
-		_hud.set_sub_status("对手已离开，无法重新开始")
+		_hud.set_sub_status(I18n.t("online.opponent_left_no_rematch"))
 		return
 	if grace_ms > 0:
-		_hud.show_status("对手断线", "等待重连 %d 秒" % maxi(1, int(grace_ms / 1000.0)),
+		_hud.show_status(I18n.t("online.opponent_disconnected"),
+				I18n.tf("online.wait_reconnect_sec", [maxi(1, int(grace_ms / 1000.0))]),
 				Color(1.0, 0.62, 0.25), 0.0)
 	else:
 		var lobby: bool = _online_match != null and _online_match.phase in [OnlineMatch.Phase.WAITING,
 				OnlineMatch.Phase.WELCOME]
-		var sub_text := "等待服务器结算"
+		var sub_text := I18n.t("online.waiting_server_settle")
 		if lobby:
-			sub_text = "房间 %04d · 等待新对手加入" % _online_session.room_code
-		_hud.show_status("对手已离开", sub_text, Color(1.0, 0.62, 0.25), 0.0)
+			sub_text = I18n.tf("online.waiting_new_opponent", [_online_session.room_code])
+		_hud.show_status(I18n.t("online.opponent_left"), sub_text, Color(1.0, 0.62, 0.25), 0.0)
 
 
 func _on_online_peer_reconnected() -> void:
@@ -585,10 +590,10 @@ func _on_online_peer_reconnected() -> void:
 		return
 	if _online_match != null and _online_match.phase == OnlineMatch.Phase.GAME_OVER:
 		if _hud != null:
-			_hud.set_sub_status("对手已重连，可重新开始")
+			_hud.set_sub_status(I18n.t("online.opponent_reconnected_rematch"))
 		return
 	if _hud != null:
-		_hud.show_status("对手已重连", "等待双方准备", Color(0.3, 0.95, 0.4), 0.0)
+		_hud.show_status(I18n.t("online.opponent_reconnected"), I18n.t("online.waiting_both_ready"), Color(0.3, 0.95, 0.4), 0.0)
 	if _online_match != null:
 		_online_match.send_ready()
 
@@ -610,23 +615,23 @@ func _on_online_relay_error(reason: int) -> void:
 	_net_diag("RELAY_ERROR", "reason=%d" % reason)
 	if not online_mode:
 		return
-	var text := "房间不存在或已满"
+	var text := I18n.t("online.error_default")
 	if reason == OnlineProtocol.ERROR_ROOM_NOT_FOUND:
-		text = "房间不存在"
+		text = I18n.t("online.error_room_not_found")
 	elif reason == OnlineProtocol.ERROR_ROOM_FULL:
-		text = "房间已满"
+		text = I18n.t("online.error_room_full")
 	elif reason == OnlineProtocol.ERROR_WRONG_PASSWORD:
-		text = "房间密码错误"
+		text = I18n.t("online.error_wrong_password")
 	elif reason == OnlineProtocol.ERROR_RECONNECT_EXPIRED:
-		text = "重连已超时"
+		text = I18n.t("online.error_reconnect_expired")
 	elif reason == OnlineProtocol.ERROR_CONNECT_TIMEOUT:
-		text = "连接中继超时"
+		text = I18n.t("online.error_connect_timeout")
 	elif reason == OnlineProtocol.ERROR_MATCH_OVER:
-		text = "该房间比赛已结束，请稍后重新加入或创建新房间"
+		text = I18n.t("online.error_match_over")
 	var retry_room := _pending_join_room
 	_fail_online(text)
 	if reason == OnlineProtocol.ERROR_WRONG_PASSWORD and _menu != null:
-		_menu.reopen_join_password(retry_room, "密码错误，请重新输入")
+		_menu.reopen_join_password(retry_room, I18n.t("online.error_wrong_password_retry"))
 
 
 func _on_online_rtt_updated(rtt: float, jitter: float) -> void:
@@ -638,7 +643,7 @@ func _on_online_rtt_updated(rtt: float, jitter: float) -> void:
 		return
 	if _online_session == null or not _online_session.peer_connected:
 		return
-	_hud.set_sub_status("RTT %.0f ms · 抖动 %.0f ms" % [rtt, jitter])
+	_hud.set_sub_status(I18n.tf("online.rtt_jitter", [rtt, jitter]))
 
 
 func _leave_online(menu_page: int = -1) -> void:
@@ -787,7 +792,7 @@ func _on_online_match_finished(local_won: bool) -> void:
 	_audio_diag("MATCH_FINISH", "local_won=%s sound=%s %s" % [
 		local_won, "win" if local_won else "lose", _audio_match_text()])
 	if _menu != null:
-		_menu.set_online_result_title("比赛获胜" if local_won else "比赛结束")
+		_menu.set_online_result_title(I18n.t("notice.match_won") if local_won else I18n.t("notice.match_lost"))
 	if _sound != null:
 		if local_won:
 			_sound.play_win()

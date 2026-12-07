@@ -119,8 +119,8 @@ func set_status(main_text: String, sub_text: String, color: Color = NOTICE_COLOR
 	_last_sub_text = sub_text
 	_sub_suffix = ""
 	_last_status_color = color
-	if main_text.to_upper() == "PAUSED" or main_text == "暂停":
-		show_reason("暂停", 0.0, color)
+	if main_text.to_upper() == "PAUSED" or main_text == "暂停" or main_text == I18n.t("notice.paused"):
+		show_reason(I18n.t("notice.paused"), 0.0, color)
 	elif _lab_mode and not _notice_persistent and not _showing_reason and is_instance_valid(_status_label):
 		# Lab statistics are useful, but belong above the net, never on the wall.
 		_status_label.text = _localize_legacy(main_text)
@@ -151,7 +151,7 @@ func show_reason(text: String, duration: float = 1.8, color: Color = NOTICE_COLO
 	if _notice_persistent and duration > 0.0:
 		return
 	_showing_reason = true
-	set_notice_above_menu(text == "暂停")
+	set_notice_above_menu(_is_pause_text(text))
 	_status_label.text = _localize_legacy(text)
 	_status_label.modulate = color
 	_sub_label.text = ""
@@ -206,12 +206,25 @@ func _process(delta: float) -> void:
 func _refresh_scores() -> void:
 	if not is_instance_valid(_score_label):
 		return
-	_score_label.text = _header if not _header.is_empty() else "你 %d:%d 对手" % [_player_score, _ai_score]
-	_match_label.text = "总比分 %d:%d" % [_player_games, _ai_games]
+	_score_label.text = _header if not _header.is_empty() else I18n.tf("hud.score_line", [_player_score, _ai_score])
+	_match_label.text = I18n.tf("hud.match_score_line", [_player_games, _ai_games])
 	_format_label.text = ""
 	if _lab_mode:
-		_match_label.text = "物理实验"
+		_match_label.text = I18n.t("hud.physics_lab")
 		_format_label.text = ""
+
+
+func refresh_locale() -> void:
+	_refresh_scores()
+	if is_instance_valid(_notice_root) and _notice_root.visible:
+		if is_instance_valid(_status_label) and not _last_status_text.is_empty():
+			_status_label.text = _localize_legacy(_last_status_text)
+		if is_instance_valid(_sub_label):
+			_sub_label.text = _compose_sub_text()
+
+
+func _is_pause_text(text: String) -> bool:
+	return text == "暂停" or text.to_upper() == "PAUSED" or text == I18n.t("notice.paused")
 
 
 func _build_world_board() -> void:
@@ -291,27 +304,25 @@ func _make_world_label(text_value: String, size: int, pixel: float, color: Color
 
 
 func _localize_legacy(text: String) -> String:
-	# Compatibility for unchanged lab and older callers. New match reasons
-	# are supplied in Chinese by the match controller.
-	var translations := {
-		"PAUSED": "暂停", "REMATCH": "重新开始", "TEST RANGE": "训练场",
-		"PHYSICS LAB": "物理实验", "VIEW RECENTERED": "视角已居中",
-		"HOLD FREE-HAND TRIGGER TO GET A BALL": "按住空闲手扳机取球",
-		"DIFFICULTY IS DISABLED IN THE TEST RANGE": "训练场不使用难度设置",
-		"DROP 30 CM": "落球 30 厘米", "DROP 100 CM": "落球 100 厘米",
-		"TOPSPIN LOOP": "上旋球", "BACKSPIN FLOAT": "下旋球",
-		"SIDESPIN CURVE": "侧旋球", "RALLY FEED": "连续喂球", "SERVE PRACTICE": "发球练习",
+	# Compatibility for unchanged lab and older callers: map legacy English
+	# tokens through I18n so both en and zh follow the active locale.
+	var key_map := {
+		"PAUSED": "notice.paused",
+		"暂停": "notice.paused",
+		"REMATCH": "menu.restart",
+		"TEST RANGE": "hud.test_range",
+		"PHYSICS LAB": "hud.physics_lab",
+		"VIEW RECENTERED": "notice.view_recentered",
+		"HOLD FREE-HAND TRIGGER TO GET A BALL": "notice.hold_trigger_ball",
+		"DIFFICULTY IS DISABLED IN THE TEST RANGE": "notice.lab_no_difficulty",
+		"DROP 30 CM": "lab.drop_30",
+		"DROP 100 CM": "lab.drop_100",
+		"TOPSPIN LOOP": "lab.topspin",
+		"BACKSPIN FLOAT": "lab.backspin",
+		"SIDESPIN CURVE": "lab.sidespin",
+		"RALLY FEED": "lab.feed",
+		"SERVE PRACTICE": "lab.serve",
 	}
-	if translations.has(text):
-		return translations[text]
-	var result := text
-	for source in ["DROP 100 CM", "DROP 30 CM", "TOPSPIN LOOP", "BACKSPIN FLOAT", "SIDESPIN CURVE", "RALLY FEED", "SERVE PRACTICE"]:
-		result = result.replace(source, translations[source])
-	for pair in [["BOUNCE", "回弹"], ["Impact", "碰撞速度"],
-			["Target", "目标"], ["Falling...", "下落中"], ["BALL", "球速"],
-			["Spin", "旋转"], ["Bounces", "弹跳次数"], ["A/X mode", "A/X 切换模式"],
-			["RUBBER:", "胶皮："],
-			["BEGINNER", "简单"], ["EASY", "简单"], ["NORMAL", "普通"],
-			["PRO", "专业"], ["MASTER", "大师"]]:
-		result = result.replace(pair[0], pair[1])
-	return result
+	if key_map.has(text):
+		return I18n.t(key_map[text])
+	return text

@@ -68,8 +68,8 @@ func _run() -> void:
 	_check(host._online_match != null and not host._online_match._started
 			and not host._remote_player.visible_state,
 			"WAITING snapshot does not start gameplay or show the remote paddle")
-	_check(host._hud.get_status_text() == "等待对手"
-			and host._hud.get_sub_text().contains("房间 %04d" % host_room),
+	_check(host._hud.get_status_text() == I18n.t("online.waiting_opponent")
+			and host._hud.get_sub_text().contains(I18n.tf("online.room_code", [host_room])),
 			"lobby shows the relay-assigned room code before a guest joins")
 	host._menu.show_menu(false, GameMenu.Page.ONLINE)
 	host._menu.set_online_tab(GameMenu.OnlineTab.JOIN)
@@ -129,15 +129,15 @@ func _run() -> void:
 		and guest._online_match.phase == OnlineMatch.Phase.POINT, 60)
 	_check(host._online_match.scores == [1, 0] and guest._online_match.scores == [1, 0],
 			"host score reaches the guest through MATCH state")
-	_check(host._hud._score_label.text.begins_with("你 1:0"), "host HUD shows the local point")
-	_check(guest._hud._score_label.text.begins_with("你 0:1"), "guest HUD shows the mirrored score")
+	_check(host._hud._score_label.text.begins_with(I18n.tf("hud.score_line", [1, 0])), "host HUD shows the local point")
+	_check(guest._hud._score_label.text.begins_with(I18n.tf("hud.score_line", [0, 1])), "guest HUD shows the mirrored score")
 	_check(host._online_match.phase == OnlineMatch.Phase.POINT and
 			guest._online_match.phase == OnlineMatch.Phase.POINT, "both HUDs enter point pause")
-	_check(host._hud._notice_root.visible and host._hud._status_label.text == "得分！",
-			"online scored point shows the single-player 得分！ notice")
+	_check(host._hud._notice_root.visible and host._hud._status_label.text == I18n.t("notice.point_won"),
+			"online scored point shows the single-player point-won notice")
 	_check(guest._hud._notice_root.visible
 			and guest._hud._status_label.text == guest._online_match._last_reason
-			and guest._hud._status_label.text != "失分",
+			and guest._hud._status_label.text != I18n.t("notice.point_lost"),
 			"online lost point shows only the single-player reason text")
 	_check(score_events[0] == 1, "online point emits a score event for the local score sound")
 	host._on_online_peer_disconnected(45_000)
@@ -145,7 +145,7 @@ func _run() -> void:
 	var was_peer_connected: bool = host._online_session.peer_connected
 	host._online_session.peer_connected = false
 	host._online_match._update_status()
-	_check(host._hud.get_status_text() == "对手断线"
+	_check(host._hud.get_status_text() == I18n.t("online.opponent_disconnected")
 			and host._hud.get_sub_text().contains("45"),
 			"PAUSED snapshots keep the reconnect countdown visible")
 	host._online_session.peer_connected = was_peer_connected
@@ -173,8 +173,8 @@ func _run() -> void:
 	_check(host._online_session != null and host._online_match != null,
 			"post-match menu keeps the online session and match nodes alive")
 	_check(host._menu._buttons.size() == 2
-			and host._menu._buttons[GameMenu.ONLINE_RESTART_BUTTON]["caption"] == "重新开始"
-			and host._menu._buttons[GameMenu.ONLINE_LEAVE_ROOM_BUTTON]["caption"] == "退出房间",
+			and host._menu._buttons[GameMenu.ONLINE_RESTART_BUTTON]["caption"] == I18n.t("menu.online_rematch")
+			and host._menu._buttons[GameMenu.ONLINE_LEAVE_ROOM_BUTTON]["caption"] == I18n.t("menu.online_leave_room"),
 			"post-match menu offers only restart and leave-room")
 	# The guest left while testing its own reconnect path above; restore the
 	# client-side presence bit so this check exercises the rematch request path

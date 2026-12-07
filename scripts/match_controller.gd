@@ -443,9 +443,9 @@ func _award_point(side: int, reason: String) -> void:
 	if hud != null:
 		_update_hud_score()
 		var player_scored := side == GameConstants.SIDE_PLAYER
-		var title := "得分！" if player_scored else "失分"
+		var title := I18n.t("notice.point_won") if player_scored else I18n.t("notice.point_lost")
 		var color := POINT_WIN_COLOR if player_scored else POINT_LOSS_COLOR
-		var message := "得分！" if player_scored else _short_reason(reason)
+		var message := I18n.t("notice.point_won") if player_scored else _short_reason(reason)
 		hud.set_status(title, reason, color)
 		hud.show_reason(message, POINT_PAUSE, color)
 		hud.pulse_score()
@@ -501,7 +501,7 @@ func _finish_game() -> void:
 	if hud != null:
 		_update_hud_score()
 		var player_won := player_games > ai_games
-		var title := "比赛获胜" if player_won else "比赛结束"
+		var title := I18n.t("notice.match_won") if player_won else I18n.t("notice.match_lost")
 		var color := POINT_WIN_COLOR if player_won else POINT_LOSS_COLOR
 		hud.set_status(title, "%d : %d" % [player_games, ai_games], color)
 		hud.show_reason(title, 0.0, color)
@@ -563,8 +563,9 @@ func toggle_pause() -> void:
 	if human != null:
 		human.set_paused(true)
 	if hud != null and _paused_phase != Phase.GAME_OVER:
-		hud.set_status("暂停", "", Color(0.94, 0.88, 0.72))
-		hud.show_reason("暂停", 0.0, Color(0.94, 0.88, 0.72))
+		var paused_text := I18n.t("notice.paused")
+		hud.set_status(paused_text, "", Color(0.94, 0.88, 0.72))
+		hud.show_reason(paused_text, 0.0, Color(0.94, 0.88, 0.72))
 	phase_changed.emit(phase)
 
 
@@ -575,35 +576,35 @@ func restart_match() -> void:
 func _short_reason(reason: String) -> String:
 	var text := reason.to_lower()
 	if "clipped the net" in text or "net serve" in text or "hit the net" in text:
-		return "发球触网" if serve_shot or "serve" in text or "let" in text else "触网"
+		return I18n.t("notice.net_serve") if serve_shot or "serve" in text or "let" in text else I18n.t("notice.net")
 	if "reached over" in text:
-		return "越网击球"
+		return I18n.t("notice.reach_over")
 	if "double hit" in text:
-		return "连击"
+		return I18n.t("notice.double_hit")
 	if "volley" in text:
-		return "未落台击球"
+		return I18n.t("notice.volley")
 	if "illegal serve" in text:
-		return "发球违例"
+		return I18n.t("notice.illegal_serve")
 	if "serve bounced twice" in text or ("serve" in text and "own side" in text):
-		return "发球失误"
+		return I18n.t("notice.serve_fault")
 	if "own side" in text:
-		return "回球失误"
+		return I18n.t("notice.return_fault")
 	if "double bounce" in text:
-		return "二次落台"
+		return I18n.t("notice.double_bounce")
 	if "missed the serve" in text:
-		return "接球失误"
+		return I18n.t("notice.missed_serve")
 	if "serve failed" in text:
-		return "发球失误"
+		return I18n.t("notice.serve_fault")
 	if "receiver" in text:
-		return "回球失误"
+		return I18n.t("notice.return_fault")
 	if "edge" in text:
-		return "发球碰边" if serve_shot or "serve" in text else "回球出界"
+		return I18n.t("notice.serve_edge") if serve_shot or "serve" in text else I18n.t("notice.out")
 	if "before it bounces" in text:
-		return "抛球落台"
+		return I18n.t("notice.toss_hit_table")
 	if "serve missed" in text:
-		return "发球失败"
+		return I18n.t("notice.serve_missed")
 	if "stuck" in text:
-		return "发球超时"
+		return I18n.t("notice.serve_timeout")
 	if "out" in text:
-		return "发球出界" if serve_shot else "回球出界"
-	return "回球失误"
+		return I18n.t("notice.serve_out") if serve_shot else I18n.t("notice.out")
+	return I18n.t("notice.return_fault")

@@ -222,34 +222,34 @@ func _test_net_notice_matches_single_player() -> void:
 
 	_host_match.phase = OnlineMatch.Phase.POINT
 	_host_match._last_point_winner = _host_match.local_slot
-	_host_match._last_reason = "回球出界"
+	_host_match._last_reason = I18n.t("notice.out")
 	hud.clear_notice()
 	_host_match._update_status()
-	_check(hud._notice_root.visible and hud._status_label.text == "得分！"
+	_check(hud._notice_root.visible and hud._status_label.text == I18n.t("notice.point_won")
 			and hud._status_label.modulate == OnlineMatch.POINT_WIN_COLOR,
-			"online scored point uses the single-player 得分！ notice")
+			"online scored point uses the single-player point-won notice")
 
 	_host_match._last_point_winner = _host_match.peer_slot
-	_host_match._last_reason = "接球失误"
+	_host_match._last_reason = I18n.t("notice.missed_serve")
 	hud.clear_notice()
 	_host_match._update_status()
-	_check(hud._notice_root.visible and hud._status_label.text == "接球失误"
-			and hud._status_label.text != "失分",
+	_check(hud._notice_root.visible and hud._status_label.text == I18n.t("notice.missed_serve")
+			and hud._status_label.text != I18n.t("notice.point_lost"),
 			"online lost point shows only the single-player reason text")
 
 	_host_match._last_point_winner = -2
-	_host_match._last_reason = "发球触网"
+	_host_match._last_reason = I18n.t("notice.net_serve")
 	hud.clear_notice()
 	_host_match._update_status()
-	_check(hud._notice_root.visible and hud._status_label.text == "发球触网"
+	_check(hud._notice_root.visible and hud._status_label.text == I18n.t("notice.net_serve")
 			and hud._status_label.modulate == OnlineMatch.SERVE_NOTICE_COLOR,
-			"online LET uses the single-player reason notice, not 重发")
+			"online LET uses the single-player reason notice")
 
 	_host_match._last_point_winner = -2
 	_host_match._last_reason = _host_match._reason_text(OnlineProtocol.Reason.RALLY_TIMEOUT)
 	hud.clear_notice()
 	_host_match._update_status()
-	_check(hud._notice_root.visible and hud._status_label.text == "回合超时"
+	_check(hud._notice_root.visible and hud._status_label.text == I18n.t("notice.rally_timeout")
 			and hud._status_label.modulate == OnlineMatch.SERVE_NOTICE_COLOR,
 			"online rally timeout uses a no-score LET notice")
 
@@ -258,7 +258,7 @@ func _test_net_notice_matches_single_player() -> void:
 	_host_match.games[1] = 0
 	_host_match.games[_host_match.local_slot] = 1
 	_host_match._update_status()
-	_check(hud._notice_root.visible and hud._status_label.text == "比赛获胜"
+	_check(hud._notice_root.visible and hud._status_label.text == I18n.t("notice.match_won")
 			and hud._notice_persistent,
 			"online match victory uses the single-player persistent notice")
 

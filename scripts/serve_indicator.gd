@@ -88,7 +88,7 @@ func _build_label() -> void:
 	var font: Font = preload("res://assets/fonts/NotoSansCJKsc-Regular.otf")
 	_label = Label3D.new()
 	_label.name = "ServeInstruction"
-	_label.text = "按下扳机键 / 侧键发球"
+	_label.text = I18n.t("hud.serve_instruction")
 	_label.font = font
 	_label.font_size = 48
 	_label.pixel_size = 0.00032
@@ -106,6 +106,11 @@ func _build_label() -> void:
 	_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_label)
+
+
+func refresh_locale() -> void:
+	if is_instance_valid(_label):
+		_label.text = I18n.t("hud.serve_instruction")
 
 
 func _update_rings() -> void:

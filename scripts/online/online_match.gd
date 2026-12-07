@@ -384,7 +384,7 @@ func _on_local_serve_released(_velocity: Vector3, _spin: Vector3) -> void:
 	_restore_main_ball_visibility()
 	if hud != null:
 		hud.clear_notice()
-		hud.set_status("SERVE", "在球落台前击球", Color(0.55, 0.9, 1.0))
+		hud.set_status("SERVE", I18n.t("online.hit_before_bounce"), Color(0.55, 0.9, 1.0))
 
 
 func _on_local_hit(paddle, contact: Vector3, _impact_speed: float, normal: Vector3) -> void:
@@ -621,7 +621,7 @@ func _retry_local_serve() -> void:
 	human.set_serve_ball_available(true)
 	if hud != null:
 		hud.clear_notice()
-		hud.set_status("SERVE AGAIN", "发球未击球，球已回到持球手", SERVE_NOTICE_COLOR)
+		hud.set_status("SERVE AGAIN", I18n.t("online.serve_not_hit"), SERVE_NOTICE_COLOR)
 
 
 func should_play_local_contact_audio() -> bool:
@@ -832,16 +832,16 @@ func _update_status() -> void:
 	# show_reason(). This also keeps online wording and colours identical.
 	match phase:
 		Phase.WAITING:
-			hud.set_status("等待开始", "双方准备后由服务器开始", Color(0.75, 0.9, 1.0))
+			hud.set_status(I18n.t("online.waiting_start"), I18n.t("online.waiting_both_start"), Color(0.75, 0.9, 1.0))
 		Phase.WELCOME:
-			hud.set_status("准备", "联机比赛即将开始", Color(0.75, 0.9, 1.0))
+			hud.set_status(I18n.t("online.ready_title"), I18n.t("online.match_starting"), Color(0.75, 0.9, 1.0))
 		Phase.WAITING_SERVE:
 			if server_slot == local_slot:
-				hud.set_status("你的发球", "自由手召球 · 上抬后松开抛球", Color(0.45, 0.9, 1.0))
+				hud.set_status(I18n.t("online.your_serve"), I18n.t("online.serve_hint"), Color(0.45, 0.9, 1.0))
 			else:
-				hud.set_status("对手发球", "准备接发球", Color(1.0, 0.62, 0.25))
+				hud.set_status(I18n.t("online.opponent_serve"), I18n.t("online.receive_hint"), Color(1.0, 0.62, 0.25))
 		Phase.RALLY:
-			hud.set_status("回合", "接球方本地判定击球", Color(0.82, 0.92, 1.0))
+			hud.set_status(I18n.t("online.rally_title"), I18n.t("online.rally_hint"), Color(0.82, 0.92, 1.0))
 		Phase.POINT:
 			if _last_point_winner == -2:
 				# LET: white reason only, same as MatchController._call_let().
@@ -850,18 +850,19 @@ func _update_status() -> void:
 			else:
 				var local_scored := _last_point_winner == local_slot
 				var color := POINT_WIN_COLOR if local_scored else POINT_LOSS_COLOR
-				var message := "得分！" if local_scored else _last_reason
+				var message := I18n.t("notice.point_won") if local_scored else _last_reason
 				if message.is_empty():
-					message = "失分"
-				hud.set_status("得分！" if local_scored else "失分", _last_reason, color)
+					message = I18n.t("notice.point_lost")
+				hud.set_status(I18n.t("notice.point_won") if local_scored else I18n.t("notice.point_lost"), _last_reason, color)
 				hud.show_reason(message, POINT_NOTICE_DURATION, color)
 		Phase.GAME_OVER:
 			var local_won := games[local_slot] > games[peer_slot]
 			var color := POINT_WIN_COLOR if local_won else POINT_LOSS_COLOR
-			hud.set_status("比赛获胜" if local_won else "比赛结束",
+			var result_title := I18n.t("notice.match_won") if local_won else I18n.t("notice.match_lost")
+			hud.set_status(result_title,
 					"%d : %d" % [games[local_slot], games[peer_slot]], color)
-			hud.show_reason("比赛获胜" if local_won else "比赛结束", 0.0, color)
-			hud.set_sub_status("按暂停键选择重新开始或退出房间")
+			hud.show_reason(result_title, 0.0, color)
+			hud.set_sub_status(I18n.t("online.game_over_hint"))
 		Phase.PAUSED:
 			# Pauses only exist for disconnect/reconnect, whose countdown and
 			# "reconnected" messages are owned by main.gd. Never replace them
@@ -872,31 +873,31 @@ func _update_status() -> void:
 func _reason_text(code: int) -> String:
 	match code:
 		OnlineProtocol.Reason.ILLEGAL_SERVE:
-			return "发球违例"
+			return I18n.t("notice.illegal_serve")
 		OnlineProtocol.Reason.SERVE_FAULT:
-			return "发球失误"
+			return I18n.t("notice.serve_fault")
 		OnlineProtocol.Reason.OWN_SIDE:
-			return "回球失误"
+			return I18n.t("notice.return_fault")
 		OnlineProtocol.Reason.DOUBLE_BOUNCE:
-			return "二次落台"
+			return I18n.t("notice.double_bounce")
 		OnlineProtocol.Reason.EDGE_OUT:
-			return "回球出界"
+			return I18n.t("notice.out")
 		OnlineProtocol.Reason.RECEIVER_MISS:
-			return "接球失误"
+			return I18n.t("notice.missed_serve")
 		OnlineProtocol.Reason.BALL_OUT:
-			return "回球出界"
+			return I18n.t("notice.out")
 		OnlineProtocol.Reason.LET_NET:
-			return "发球触网"
+			return I18n.t("notice.net_serve")
 		OnlineProtocol.Reason.RALLY_TIMEOUT:
-			return "回合超时"
+			return I18n.t("notice.rally_timeout")
 		OnlineProtocol.Reason.RECONNECT:
-			return "重连恢复"
+			return I18n.t("notice.reconnected_resume")
 		OnlineProtocol.Reason.FORFEIT:
-			return "对手超时未重连"
+			return I18n.t("notice.opponent_forfeit")
 		OnlineProtocol.Reason.DOUBLE_HIT:
-			return "连击"
+			return I18n.t("notice.double_hit")
 		OnlineProtocol.Reason.VOLLEY:
-			return "未落台击球"
+			return I18n.t("notice.volley")
 		_:
 			return ""
 

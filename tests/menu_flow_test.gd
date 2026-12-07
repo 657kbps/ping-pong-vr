@@ -82,8 +82,8 @@ func _test_scoring_strokes(game) -> void:
 			and ball.rally_hits == hits + 1, "continued physical contacts do not create scoring double hits or extra rally IDs")
 	event["new_stroke"] = true
 	ball._dispatch_native_contact(event, by_id)
-	_check(rules.ai_score == points + 1 and game._hud._status_label.text == "连击",
-			"a separated second stroke loses the point without a time cooldown")
+	_check(rules.ai_score == points + 1 and game._hud._status_label.text == I18n.t("notice.double_hit"),
+			"a genuine second stroke loses the point without a time cooldown")
 
 
 func _ready() -> void:
@@ -145,7 +145,7 @@ func _ready() -> void:
 	_check(menu._buttons[0]["node"].mesh is QuadMesh,
 			"menu buttons are flat quads without extruded thickness")
 	_check(menu._buttons.size() == 3, "mode page exposes single, online and quit entries")
-	_check(menu._buttons[GameMenu.MODE_QUIT_BUTTON]["caption"] == "退出游戏",
+	_check(menu._buttons[GameMenu.MODE_QUIT_BUTTON]["caption"] == I18n.t("menu.mode_quit"),
 			"mode page exposes the quit-game action")
 	menu._activate_button(1)
 	_check(menu.get_page() == GameMenu.Page.ONLINE, "online button opens online settings")
@@ -268,8 +268,8 @@ func _ready() -> void:
 	menu.show_menu(false, GameMenu.Page.ONLINE_RESULT)
 	_check(menu.get_page() == GameMenu.Page.ONLINE_RESULT and menu._buttons.size() == 2,
 			"post-match menu exposes only restart and leave-room actions")
-	_check(menu._buttons[GameMenu.ONLINE_RESTART_BUTTON]["caption"] == "重新开始"
-			and menu._buttons[GameMenu.ONLINE_LEAVE_ROOM_BUTTON]["caption"] == "退出房间",
+	_check(menu._buttons[GameMenu.ONLINE_RESTART_BUTTON]["caption"] == I18n.t("menu.online_rematch")
+			and menu._buttons[GameMenu.ONLINE_LEAVE_ROOM_BUTTON]["caption"] == I18n.t("menu.online_leave_room"),
 			"post-match actions use the requested labels")
 	menu._activate_button(GameMenu.ONLINE_RESTART_BUTTON)
 	_check(restart_events[0] == 1 and not menu.visible,
@@ -281,7 +281,7 @@ func _ready() -> void:
 	menu.show_menu(false, GameMenu.Page.MODE)
 	menu._activate_button(0)
 	_check(menu.get_page() == GameMenu.Page.SINGLE, "single button opens single-player settings")
-	_check(menu._start_label.text == "开始游戏", "single page keeps start action")
+	_check(menu._start_label.text == I18n.t("menu.start"), "single page keeps start action")
 	menu._activate_button(7)
 	_check(menu.get_page() == GameMenu.Page.MODE, "single back returns to mode page")
 	menu._activate_button(0)
@@ -323,10 +323,10 @@ func _ready() -> void:
 	_check(match_controller.phase == MatchController.Phase.PAUSED and menu.visible, "pause opens floating menu")
 	_check(not ball.simulation_enabled and human.paddle.freeze and game._ai.paddle.freeze, "pause freezes all gameplay bodies")
 	_check(not human._serve_indicator.visible, "pause hides serve instruction and rings")
-	_check(hud._status_label.text == "暂停" and hud._notice_persistent, "pause appears persistently above net")
+	_check(hud._status_label.text == I18n.t("notice.paused") and hud._notice_persistent, "pause appears persistently above net")
 	var eye := Vector3(-2.3, 1.65, 0.0)
 	_check(menu.intersect_ray(eye, hud._notice_root.global_position - eye).is_empty(), "floating menu does not obscure pause text")
-	_check(menu._start_label.text == "重新开始", "paused menu uses restart action")
+	_check(menu._start_label.text == I18n.t("menu.restart"), "paused menu uses restart action")
 	human._apply_paddle_offset()
 	_check(not human.paddle.collision_enabled, "pose refresh cannot reenable paused paddle")
 	human._process_serve_input(false, palm)
@@ -347,12 +347,12 @@ func _ready() -> void:
 	match_controller.phase = MatchController.Phase.RALLY
 	match_controller._award_point(GameConstants.SIDE_PLAYER, "Ball out.")
 	_check(match_controller.player_games == 0, "11 to 10 does not finish a game")
-	_check(hud._status_label.text == "得分！", "scored point shows only 得分！")
+	_check(hud._status_label.text == I18n.t("notice.point_won"), "scored point shows only point-won notice")
 	_check(hud._status_label.modulate == MatchController.POINT_WIN_COLOR, "scored point uses green text")
 	match_controller.phase = MatchController.Phase.RALLY
 	match_controller._award_point(GameConstants.SIDE_PLAYER, "The receiver could not return the ball.")
 	_check(match_controller.player_games == 1 and match_controller._pending_game_over, "12 to 10 awards one game")
-	_check(hud._status_label.text == "得分！", "game-winning point also shows only 得分！")
+	_check(hud._status_label.text == I18n.t("notice.point_won"), "game-winning point also shows only point-won notice")
 	match_controller._finish_game()
 	_check(match_controller.phase == MatchController.Phase.WAITING_SERVE and match_controller.player_score == 0
 			and match_controller.ai_score == 0 and match_controller.player_games == 1, "next game resets points and retains match score")
@@ -363,15 +363,15 @@ func _ready() -> void:
 		match_controller._award_point(GameConstants.SIDE_PLAYER, "Ball out.")
 		match_controller._finish_game()
 	_check(match_controller.player_games == 3 and match_controller.phase == MatchController.Phase.GAME_OVER, "best of five ends at three game wins")
-	_check(hud._score_label.text == "你 11:0 对手" and hud._match_label.text == "总比分 3:0", "wall shows point score and total games in requested format")
+	_check(hud._score_label.text == I18n.tf("hud.score_line", [11, 0]) and hud._match_label.text == I18n.tf("hud.match_score_line", [3, 0]), "wall shows point score and total games in requested format")
 	hud._process(120.0)
-	_check(hud._notice_root.visible and hud._status_label.text == "比赛获胜" and hud._notice_persistent, "victory notice survives time until a new match")
+	_check(hud._notice_root.visible and hud._status_label.text == I18n.t("notice.match_won") and hud._notice_persistent, "victory notice survives time until a new match")
 	game._on_pause_requested()
-	_check(menu.visible and hud._status_label.text == "比赛获胜", "post-match menu preserves victory notice")
+	_check(menu.visible and hud._status_label.text == I18n.t("notice.match_won"), "post-match menu preserves victory notice")
 	_check(menu.intersect_ray(eye, hud._notice_root.global_position - eye).is_empty(), "post-match menu does not obscure victory notice")
 	game._on_pause_requested()
 	_check(match_controller.phase == MatchController.Phase.GAME_OVER and hud._notice_root.visible
-			and hud._status_label.text == "比赛获胜" and hud._notice_root.position.is_equal_approx(GameHUD.NOTICE_POSITION),
+			and hud._status_label.text == I18n.t("notice.match_won") and hud._notice_root.position.is_equal_approx(GameHUD.NOTICE_POSITION),
 			"closing post-match menu preserves victory notice and restores its net position")
 	game._on_pause_requested()
 	game._on_menu_start_requested(4, "right")
@@ -380,7 +380,7 @@ func _ready() -> void:
 			and match_controller.ai_games == 0 and match_controller.player_score == 0, "restart resets whole match and applies best of seven")
 	match_controller._begin_serve()
 	match_controller._retry_serve("Serve: the ball hit the net.")
-	_check(hud._status_label.text == "发球触网", "failed net serve shows a short Chinese reason")
+	_check(hud._status_label.text == I18n.t("notice.net_serve"), "failed net serve shows a short localized reason")
 	_check(hud._status_label.modulate == Color.WHITE, "failed serve uses white text")
 	match_controller._on_human_serve_released(Vector3.UP, Vector3.ZERO)
 	_check(not hud._notice_root.visible, "starting a new toss clears transient retry notice")
@@ -396,32 +396,32 @@ func _ready() -> void:
 	_check(not hud._notice_root.visible and match_controller.serve_net_touch and match_controller.phase == MatchController.Phase.RALLY, "serve net touch stays silent until let or fault is settled")
 	match_controller.serve_shot = false
 	match_controller.on_table_bounce(Vector3(-0.5, GameConstants.TABLE_TOP, 0.0), 2.0, GameConstants.SIDE_PLAYER)
-	_check(hud._status_label.text == "回球失误", "own-side return uses the match term without a loss prefix")
+	_check(hud._status_label.text == I18n.t("notice.return_fault"), "own-side return uses the match term without a loss prefix")
 	_check(hud._status_label.modulate == MatchController.POINT_LOSS_COLOR, "lost point uses orange text")
-	_check(match_controller._short_reason("Illegal serve - it must bounce on your side first.") == "发球违例", "illegal serve reason is short")
-	_check(match_controller._short_reason("The serve landed on the server's own side.") == "发球失误", "own-side serve uses the standard serve-fault term")
+	_check(match_controller._short_reason("Illegal serve - it must bounce on your side first.") == I18n.t("notice.illegal_serve"), "illegal serve reason is short")
+	_check(match_controller._short_reason("The serve landed on the server's own side.") == I18n.t("notice.serve_fault"), "own-side serve uses the standard serve-fault term")
 	var reason_cases := [
-		["The receiver missed the serve.", "接球失误"],
-		["The receiver could not return the ball.", "回球失误"],
-		["Double bounce - point.", "二次落台"],
-		["The ball hit the table edge and went out.", "回球出界"],
-		["Serve hit the table edge.", "发球碰边"],
-		["Serve missed - toss again.", "发球失败"],
-		["Ball out.", "回球出界"],
+		["The receiver missed the serve.", I18n.t("notice.missed_serve")],
+		["The receiver could not return the ball.", I18n.t("notice.return_fault")],
+		["Double bounce - point.", I18n.t("notice.double_bounce")],
+		["The ball hit the table edge and went out.", I18n.t("notice.out")],
+		["Serve hit the table edge.", I18n.t("notice.serve_edge")],
+		["Serve missed - toss again.", I18n.t("notice.serve_missed")],
+		["Ball out.", I18n.t("notice.out")],
 	]
 	for reason_case in reason_cases:
 		_check(match_controller._short_reason(reason_case[0]) == reason_case[1],
 				"reason copy uses match term: " + reason_case[1])
 	match_controller.phase = MatchController.Phase.RALLY
 	match_controller._call_let("LET - the serve clipped the net.")
-	_check(hud._status_label.text == "发球触网" and hud._status_label.modulate == Color.WHITE, "let serve has no replay suffix")
+	_check(hud._status_label.text == I18n.t("notice.net_serve") and hud._status_label.modulate == Color.WHITE, "let serve has no replay suffix")
 	hud._process(3.0)
 	_check(not hud._notice_root.visible, "temporary reasons expire")
 	match_controller.phase = MatchController.Phase.RALLY
 	match_controller._rally_timer = MatchController.RALLY_TIMEOUT
 	var score_before_timeout := Vector2i(match_controller.player_score, match_controller.ai_score)
 	match_controller._process(0.1)
-	_check(hud._status_label.text == "发球超时" and match_controller.phase == MatchController.Phase.POINT
+	_check(hud._status_label.text == I18n.t("notice.serve_timeout") and match_controller.phase == MatchController.Phase.POINT
 			and Vector2i(match_controller.player_score, match_controller.ai_score) == score_before_timeout,
 			"timeout uses requested notice and restarts without awarding points")
 	ball.launch_from(Vector3(-0.8, 1.3, 0.0), Vector3(2.0, 1.0, 0.0), Vector3.ZERO)
@@ -439,13 +439,13 @@ func _ready() -> void:
 	match_controller.last_hitter_side = GameConstants.SIDE_PLAYER
 	var ai_points_before := match_controller.ai_score
 	match_controller.on_paddle_hit(human.paddle, Vector3(-1.0, 1.0, 0.0), 2.0, Vector3.LEFT)
-	_check(match_controller.ai_score == ai_points_before + 1 and hud._status_label.text == "连击", "a genuine second strike still loses the point")
+	_check(match_controller.ai_score == ai_points_before + 1 and hud._status_label.text == I18n.t("notice.double_hit"), "a genuine second strike still loses the point")
 	match_controller.phase = MatchController.Phase.RALLY
 	match_controller.last_hitter_side = GameConstants.SIDE_AI
 	match_controller.last_bounce_side = 0
 	match_controller.serve_shot = false
 	match_controller.on_paddle_hit(human.paddle, Vector3(-1.0, 1.0, 0.0), 2.0, Vector3.LEFT)
-	_check(hud._status_label.text == "未落台击球", "intercepting before the receiver bounce uses the clearance term")
+	_check(hud._status_label.text == I18n.t("notice.volley"), "intercepting before the receiver bounce uses the clearance term")
 	hud.clear_notice()
 	human.set_paddle_hand("left")
 	match_controller.set_difficulty(3)
@@ -460,9 +460,9 @@ func _ready() -> void:
 	match_controller._process(MatchController.POINT_PAUSE + 0.1)
 	hud._process(120.0)
 	_check(match_controller.phase == MatchController.Phase.GAME_OVER and hud._notice_root.visible
-			and hud._status_label.text == "比赛结束" and hud._notice_persistent, "defeat notice also persists")
+			and hud._status_label.text == I18n.t("notice.match_lost") and hud._notice_persistent, "defeat notice also persists")
 	game._on_pause_requested()
-	_check(menu.visible and hud._status_label.text == "比赛结束", "post-match menu preserves defeat notice")
+	_check(menu.visible and hud._status_label.text == I18n.t("notice.match_lost"), "post-match menu preserves defeat notice")
 	_check(menu.intersect_ray(eye, hud._notice_root.global_position - eye).is_empty(), "post-match menu does not obscure defeat notice")
 	game._on_menu_start_requested(1, "right")
 	_check(not hud._notice_root.visible, "restart clears defeat notice")
@@ -500,6 +500,7 @@ func _ready() -> void:
 	human._on_controller_button_pressed("primary_click", human.left_controller)
 	_check(pause_count[0] == 4, "stick click does not trigger an old shortcut")
 	_test_serve_net_results(game)
+	_test_i18n(game)
 	await _test_solid_ai_paddle(game)
 	game._sound.stop_all()
 	game.queue_free()
@@ -541,8 +542,59 @@ func _test_serve_net_results(game) -> void:
 			var expected := Vector2i.ZERO if is_let else Vector2i(0, 1) if server_index == 0 else Vector2i(1, 0)
 			_check(rules.phase == MatchController.Phase.POINT and Vector2i(rules.player_score, rules.ai_score) == expected,
 					"net serve resolves exactly once as legal LET or fault: server=%d case=%d" % [server_index, scenario])
-			var message := "发球触网" if is_let else "得分！" if server_index == 1 else "发球违例" if scenario == 2 or scenario == 4 else "发球失误"
+			var message := I18n.t("notice.net_serve") if is_let else I18n.t("notice.point_won") if server_index == 1 else I18n.t("notice.illegal_serve") if scenario == 2 or scenario == 4 else I18n.t("notice.serve_fault")
 			_check(hud._notice_root.visible and hud._status_label.text == message, "settled net serve displays final notice: " + message)
+
+
+func _test_i18n(game) -> void:
+	var en_keys := I18n.en_keys()
+	var zh_keys := I18n.zh_keys()
+	_check(en_keys.size() == zh_keys.size() and en_keys.size() > 50,
+			"i18n tables have matching key counts")
+	var all_matched := true
+	for key in en_keys:
+		if not zh_keys.has(key):
+			all_matched = false
+			break
+	_check(all_matched, "every English key has a Chinese translation")
+	_check(I18n.resolve_locale("en_US") == "en" and I18n.resolve_locale("en-GB") == "en",
+			"English system locales resolve to en")
+	_check(I18n.resolve_locale("zh_CN") == "zh" and I18n.resolve_locale("zh-Hans-CN") == "zh",
+			"Chinese system locales resolve to zh")
+	_check(I18n.resolve_locale("ja_JP") == "en" and I18n.resolve_locale("fr_FR") == "en"
+			and I18n.resolve_locale("") == "en",
+			"unsupported or empty locales fall back to English")
+	_check(I18n.get_locale() == I18n.resolve_locale(OS.get_locale()),
+			"runtime defaults to resolved system locale")
+	var menu = game._menu
+	var hud: GameHUD = game._hud
+	var indicator = game._human._serve_indicator
+	menu.show_menu(false)
+	var mode_buttons: Array = menu._page_buttons[GameMenu.Page.MODE]
+	var expected_en_score := "You %d:%d Opp" % [hud._player_score, hud._ai_score]
+	var expected_zh_score := "你 %d:%d 对手" % [hud._player_score, hud._ai_score]
+	I18n.set_locale("en")
+	menu.refresh_locale()
+	hud.refresh_locale()
+	indicator.refresh_locale()
+	_check(mode_buttons[GameMenu.MODE_QUIT_BUTTON]["caption"] == "Quit"
+			and menu._start_label.text == "Start Match"
+			and hud._score_label.text == expected_en_score
+			and indicator._label.text == "Press Trigger / Grip to Serve",
+			"switching to English updates menu, HUD, and serve indicator")
+	I18n.set_locale("zh")
+	menu.refresh_locale()
+	hud.refresh_locale()
+	indicator.refresh_locale()
+	_check(mode_buttons[GameMenu.MODE_QUIT_BUTTON]["caption"] == "退出游戏"
+			and menu._start_label.text == "开始游戏"
+			and hud._score_label.text == expected_zh_score
+			and indicator._label.text == "按下扳机键 / 侧键发球",
+			"switching to Chinese updates menu, HUD, and serve indicator")
+	I18n.reset_to_system_locale()
+	menu.refresh_locale()
+	hud.refresh_locale()
+	indicator.refresh_locale()
 
 
 func _test_solid_ai_paddle(game) -> void:
