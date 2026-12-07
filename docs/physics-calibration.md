@@ -70,7 +70,7 @@ The candidate and reports are local ignored outputs, not source assets to commit
 
 [measured_flight.py](../tools/measured_flight.py) fixes the cohort before fitting. AIMY groups use all five launch parameters, TT3D groups use whole recordings, and a versioned SHA-256 modulo-5 rule assigns test groups. Input hashes, accepted IDs and rejected quality counts are recorded in the fit manifest; validation checks its digest against the fitted profile and fails if preparation or inputs changed. Fifteen prefix samples fit the initial state; only later samples contribute to the 3D Euclidean position RMSE. No trajectory is removed because a candidate predicts it poorly. Low CD is selected using AIMY train only; high-speed CD remains at the Sony prior, and unknown-spin TT3D rollouts are diagnostic.
 
-These public recordings were inspected in prior development: this is a reproducible internal holdout, not a new external experiment. The current test median improves while p90 worsens, so adoption requires reviewing both central and tail errors. The old v4 claims of an implemented 80/20 split, a fitted high-speed factor of 1.55 and a validated 10–30 m/s PMC table curve are withdrawn in the [current validation report](physics-validation-report-2026-11-04.md).
+These public recordings were inspected in prior development: this is a reproducible internal holdout, not a new external experiment. The current test median improves while p90 worsens, so adoption requires reviewing both central and tail errors. The low-speed scaling and PMC unit correction are documented in [physics-measurements.md](physics-measurements.md).
 
 ## Exact runtime rollout interface
 

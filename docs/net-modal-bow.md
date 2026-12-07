@@ -1,50 +1,44 @@
-# 单弓形球网
+# Single-Mode Bowed Soft Net
 
-当前球网采用一个带符号的局部弓形模态，替代独立粒子、重力和距离约束迭代。目标是可见、平滑、强阻尼的局部弯曲；俯视时不会出现传播波纹或正负交替的多瓣形状。本设计是用户授权的形状近似，不声称模拟织物的全部自由度。
+The deformable soft net uses a signed local bow mode instead of per-particle gravity and iterative distance constraints. This produces a smooth, strongly damped local deflection without propagating surface ripples or alternating multi-lobe waves when viewed from above. This design is an explicit shape approximation rather than full fabric simulation.
 
-## 形状与回位
+## Shape & Recovery Dynamics
 
-- 唯一动态量是法线方向深度 `a` 和深度速度 `v`，接触位置决定宽度中心 `zc`。宽度半径为 0.36 m，靠近两端时缩短对应一侧，保持侧边绑定为零。
-- 单侧归一化距离 `u = abs(z-zc)/radius`，截断到 `[0,1]`，权重为 `(1-u²)²`。该形状在峰值与边界的一阶导数为零，每个宽度截面只有一个同号峰值。
-- 深度沿高度相同；采样点的 Y/Z 不变，竖向网绳保持直线。因此不需要沿网绳高度切分几何，水平方向仍按既有 90 mm 采样面增加环，保持可见的平滑弓形。
-- 解析临界阻尼使用 `omega=22/s`：`c=v+omega*a`，`a'=(a+c*dt)*exp(-omega*dt)`，`v'=(v-omega*c*dt)*exp(-omega*dt)`。小于 1 µm 且速度小于 0.05 mm/s 时精确归零；禁止跨零反向摆动。
-- 同向接触将深度抬到请求值而不累加，幅度限制为既有 ±170 mm；反复的计分擦网采样不会持续泵入位移。反向接触替换当前弓形，避免叠加两个相反波瓣。接触冲量只驱动法线速度，限制为 ±2 m/s。
+- **State Variables**: Only normal bow depth `a` and depth velocity `v` evolve dynamically; contact location sets lateral center `zc`. Width radius is `0.36 m`, tapering cleanly near the posts to keep side bindings fixed at zero.
+- **Spatial Profile**: Normalized lateral distance `u = abs(z - zc) / radius` clamped to `[0, 1]` with weight `(1 - u²)²`, guaranteeing zero first derivatives at peak and boundaries and a single same-sign lobe per cross-section.
+- **Height Uniformity**: Bow depth is uniform vertically (`Y`/`Z` coordinates stay fixed so vertical cords remain straight), requiring no vertical cord subdivision while subdividing horizontal spans at 90 mm intervals for a smooth visible curve.
+- **Analytical Critical Damping**: Uses `omega = 22 / s`:
+  `c = v + omega * a`, `a' = (a + c * dt) * exp(-omega * dt)`, `v' = (v - omega * c * dt) * exp(-omega * dt)`.
+  Values below `1 µm` and `0.05 mm/s` snap cleanly to zero with zero overshoot/oscillation across zero.
+- **Contact Clamping**: Same-direction impacts raise depth to the requested magnitude without cumulative pumping (clamped to `±170 mm`). Opposite-direction impacts replace the active bow rather than superimposing opposing lobes. Normal impulse speed is bounded to `±2 m/s`.
 
-## 保留的接触行为
+## Preserved Contact Semantics
 
-Rust 原生软网使用 21×7 采样布局、形状及闭式更新；21×7 数组仅保留为纹理/显式调试的兼容采样，不再代表独立粒子。147 个采样点之间没有距离约束。
+`RustSoftNet` maintains the `21 × 7` sample layout for displacement-texture and explicit debug compatibility without solving 744 distance constraints between particles. Swept minimum-distance ball refinement, initial entry overlap search, top-tape downward sweeps, scoring net-cord margins, contact cooldowns, and dead-net restitution/friction/contact mass remain intact. Sleep/wake state persists and wakes automatically on incoming ball/paddle sweeps.
 
-球的扫掠最小距离细化、首次入射重叠搜索、顶带向下扫掠、计分擦网余量、接触冷却，以及死网法线恢复系数/摩擦/接触质量保持现有接触实现。球、胶皮、AI 参数和导入源资产没有修改。形状变简化后，接触点及局部法线会随新的弓形变化；这属于几何近似的结果。
+## Lighting & Guarded Backface Culling
 
-静止后沿用现有休眠机制；休眠时仍检查球扫掠和球拍接触，并在写入形变前唤醒。显式调试数组的编辑会投影回单模态，固定质量为零的调试点仍可保持锁定。
+Default net rendering selects `vertex_lighting + diffuse_lambert + specular_disabled` while keeping displacement-texture sampling in the vertex stage and writing roughness in vertex attributes (fragment outputs albedo only). All six dynamic net components share cached shaders without per-frame material creation.
 
-## 球网受光与剔除
+Backface culling enables only when `StaticMeshCulling.can_cull_back()` proves the pre-subdivision **source mesh** is closed, manifold, and outward-wound; results are cached per instance, and X-axis bow shear (`det(J) = 1`) preserves orientation. Unverified/open meshes remain double-sided.
 
-默认渲染候选采用 `vertex_lighting + diffuse_lambert + specular_disabled`。形变纹理仍在顶点阶段采样，保留动态漫反射与各部件的原有颜色；粗糙度写入顶点阶段，片元函数只写入 albedo，不再逐片元写入粗糙度或金属度。六个部件继续共享按渲染选项缓存的 shader，切换配置不会在帧循环建立材质。
+`configure_rendering(vertex_lighting, guarded_culling)` selects among four cached variants:
 
-背面剔除仅在 `StaticMeshCulling.can_cull_back()` 证明**原始源网格**闭合、绕序一致且朝外时启用。判定发生在细分之前，并缓存到各实例；重复安装不会改用生成后的网格冒充原始源。X 方向形变是雅可比行列式为一的剪切，保持朝向。开口、绕序不可靠或不受支持的网格保留双面。原有截面、端盖、六部件、受光层、静态批次排除和关闭投影保持原样。
-
-`configure_rendering(vertex_lighting, guarded_culling)` 提供同一 APK 的四种缓存变体：
-
-| 顶点受光 | 保守剔除 | 实际模式 |
+| Vertex Lighting | Guarded Culling | Resulting Mode |
 | --- | --- | --- |
-| false | false | 与原始 `DISPLACEMENT_SHADER` 完全一致的双面 PBR 对照 |
-| false | true | PBR，仅剔除已证明安全的背面 |
-| true | false | 顶点漫反射、无高光，双面 |
-| true | true | 默认候选：顶点漫反射、无高光、安全背面剔除 |
+| `false` | `false` | Double-sided PBR baseline matching original `DISPLACEMENT_SHADER` |
+| `false` | `true` | PBR with guarded backface culling |
+| `true` | `false` | Vertex diffuse, no specular, double-sided |
+| `true` | `true` | **Default**: vertex diffuse, no specular, guarded backface culling |
 
-设备探针通过 `net_vertex_lighting`、`net_guarded_culling` 配置键选择变体，`PERF_NET_RENDER` 输出实际配置和剔除部件数。比较时固定同一视角、渲染缩放、MSAA、FFR、刷新率和其他诊断开关，分别采集预热后的稳定段；先测默认候选，再根据需要单独关闭受光/剔除以定位收益。检查正面、反面、贴近俯视、端盖和撞击形变。实际收益与是否达到头显帧预算以当轮设备日志为准。
+`PERF_NET_RENDER` logs the active configuration and culled component count during device probe runs.
 
-## 成本边界与验证
+## Cost Bounds & Verification
 
-每次物理更新为固定 147 次采样发布加一个指数函数，接触位置变化时更新 21 个权重；不执行原先 744×8 个约束求解。Rust 子步不分配，GDScript 模态更新不建立 Array/Dictionary。GDScript 双线性场采样也改用标量索引，避免临时权重字典和数组。21×7 RGBA8 纹理沿用原先更新/休眠门控；既有共享 shader、CPU 缓存仿射变换、源资产缓存仍保留。
-
-新增不变量测试覆盖偏心位置、正反两侧、界限、单峰、无 Y/Z 波纹、单调回位、精确静止及休眠/唤醒。接触矩阵继续覆盖 0.5–42 m/s、两侧、评分擦网和向下顶带。具体通过数、几何数和成本以本轮测试日志及父任务设备报告为准；桌面测试不证明头显 90 FPS。
+Each physics update evaluates a fixed 147-sample projection and one exponential decay (updating 21 weights only when `zc` moves), eliminating `744 × 8` constraint iterations. Rust substeps and GDScript modal updates perform zero heap/`Array`/`Dictionary` allocations; the `21 × 7` RGBA8 displacement texture retains existing sleep/dirty gating.
 
 ```sh
 python3 scripts/build_native_physics.py linux --test
 python3 tests/run_tests.py --suite native_soft_net_test --suite soft_net_test --suite net_contact_test --suite net_render_test
 CARGO_HOME="$PWD/.cargo-cache" cargo bench --locked --manifest-path rust/Cargo.toml -p pingpong_core --bench physics -- soft_net --sample-size 20 --measurement-time 2
 ```
-
-[先前布料/网格调查](net-contact-investigation.md)保留历史缺陷和设备记录，不代表当前模态的成本。

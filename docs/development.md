@@ -1,55 +1,68 @@
-# 开发与维护
+# Development & Maintenance
 
-## 目录与资源约定
+## Directory & Asset Conventions
 
-- `scripts/` 保存运行时代码，`scenes/` 保存场景，`tools/` 保存开发工具，`tests/` 保存测试与固定输入。
-- 保留 Godot 的 `.gd.uid` / `.gdshader.uid` 和资源 `.import` 文件；它们保存稳定标识与导入参数。`.godot/` 是可再生成的本地缓存，不提交。
-- 测试固定输入放在 `tests/fixtures/`；输出统一写入 `tests/results/`。该输出目录的 `.gdignore` 防止 Godot 再次导入生成图片或临时场景。
-- `.tools/`、`build/`、`dist/` 仅用于本地依赖、备份和产物。密钥及口令不进入仓库，清理构建目录时保留 `build/keystore/`。
-- Windows 默认 Mobile / D3D12，Android 使用 Compatibility。修改渲染配置后必须分别验证目标平台，不用桌面帧率代替头显结果。
+- `scripts/` contains runtime GDScript modules (including `scripts/i18n.gd` and `scripts/online/`), `scenes/` stores Godot scenes, `tools/` holds developer utilities, and `tests/` contains regression suites and fixed test fixtures.
+- Always preserve `.gd.uid`, `.gdshader.uid`, and `.import` metadata files; they store stable resource identifiers and import parameters. `.godot/` is a regenerable local cache and must not be committed.
+- Fixed test inputs reside in `tests/fixtures/`, and test outputs are written to `tests/results/` (excluded from Godot scanning via `.gdignore` and from Git via `.gitignore`).
+- `.tools/`, `build/`, and `dist/` are reserved for local toolchains, intermediate build staging, and final deliverables. Keystores and passwords must never be committed; preserve `build/keystore/` when cleaning `build/`.
+- Windows defaults to the **Mobile / D3D12** renderer, while Android/PICO uses **Compatibility**. Validate rendering changes on each target platform independently rather than substituting desktop frame rates for headset performance.
 
-编码和换行遵循 [.editorconfig](../.editorconfig) 与 [.gitattributes](../.gitattributes)。现有源码未进行批量格式化；后续修改沿用所在文件风格。
+Formatting and line endings follow [.editorconfig](../.editorconfig) and [.gitattributes](../.gitattributes). Match the conventions of the file being edited.
 
-## 常规开发
+## Routine Development Workflow
 
-在项目根目录执行（`$godot` 可替换为引擎完整路径）：
+Run commands from the repository root (substitute your full Godot executable path if `godot` is not on `PATH`):
 
-```powershell
-$godot = 'godot'
-& $godot --headless --xr-mode off --editor --import --path .
-./tests/run_tests.ps1 -Godot $godot
+```sh
+godot --headless --xr-mode off --editor --import --path .
+python3 tests/run_tests.py
 ```
 
-修改追踪、碰撞、空气动力或 AI 后，可再跑 `-RenderFps 72,90,120`。渲染和设备体验需要额外的图形预览与头显验收；修改文档时通常只需核对命令、链接和配置一致性。
+After modifying tracking, collision, aerodynamics, or AI, run across all target display pacing rates:
 
-### 场景与美术更新
-
-[arena.tscn](../scenes/arena.tscn) 是已序列化的静态球馆。[RoomBuilder](../scripts/room_builder.gd) 提供场景组装源；[场景生成器](../tools/bake_arena.gd)会覆盖静态场景，运行前先检查人工调整。
-
-```powershell
-& $godot --headless --xr-mode off --path . --script res://tools/bake_arena.gd
+```sh
+python3 tests/run_tests.py --fps 72 90 120
 ```
 
-该命令不烘焙 Cycles 光照。模型、UV2、图集必须配套更新，完整流程见[重烘焙说明](rebaking.md)。
+Changes to rendering or device experience require graphical previews and on-device headset verification. Documentation-only updates require verifying commands, paths, links, and configuration consistency.
 
-当前运行资源均已入库，原始 Blender 场景和完整音频输入仍在本地 `.tools/` 或外部美术工作目录中，尚未作为仓库资产交付。新检出可以运行和测试现有资源；修改并重新烘焙时，需要先取得原始场景及其外部纹理。不要在清理本地工具时删除这些输入。
+### Scene & Art Updates
 
-### 击球视觉与触觉反馈
+[scenes/arena.tscn](../scenes/arena.tscn) is the serialized static hall. [scripts/room_builder.gd](../scripts/room_builder.gd) serves as the programmatic scene source, and [tools/bake_arena.gd](../tools/bake_arena.gd) overwrites `arena.tscn` from `RoomBuilder`—inspect existing manual adjustments before running it:
 
-球的拖尾使用固定白色，不再根据球速改变颜色；速度只用于判断是否生成拖尾（低于 `TRAIL_MIN_SPEED` 时清除轨迹）。调整拖尾透明度或长度时，仍建议先从 `tests/results/` 的 `trajectory_sample` 和 `paddle_hit` 统计实际速度分布，并在头显上检查可读性，避免把桌面无头结果当作头显手感。
+```sh
+godot --headless --xr-mode off --path . --script res://tools/bake_arena.gd
+```
 
-击球震动走标准 OpenXR `haptic` 输出动作，`openxr_action_map.tres` 已为 PICO 4、Oculus Touch 和 KHR 通用手柄绑定左右手输出，不需要按品牌写分支。`PADDLE_HAPTIC_*` 把实际相对法向速度（典型对拉约 2.5–6.5 m/s，扣杀约 10 m/s）映射到 0.18–1.0 幅度、35–85 ms 时长和 160 Hz 频率；PICO 4 的宽频马达标称 50–500 Hz，避免在击球路径使用 0 Hz 或十几毫秒的短脉冲。触觉强度、延迟与持续帧率仍需在头显上验收。
+This command serializes scene geometry only; it does not bake Cycles lightmaps. Models, UV2 maps, and lightmap atlases must be updated together as described in [Rebaking & Model Updates](rebaking.md).
 
-## 日志与问题复现
+All runtime assets are checked into the repository, while original Blender source files and full-resolution raw audio masters reside in local `.tools/` or external art workspaces. Fresh checkouts can run and test all existing runtime assets directly; rebaking requires obtaining the source `.blend` files and external textures first. Do not delete those source inputs when cleaning local tool directories.
 
-桌面 Debug 构建或 `--debug-log` 开启遥测；Android 仅诊断包允许详细遥测，正式包关闭该功能。桌面输出到项目根目录的 `debug_session.log`，写入失败时回退到 Godot `user://`；Android 按启动保存到应用专属外部目录的 `debug_logs/`，便于 ADB 拉取。使用 `--no-debug-log` 可关闭。测试入口默认关闭玩家日志。默认开启玩法、碰撞和帧耗时记录的实机诊断 APK 构建与回收命令见 [APK 诊断包](apk-build.md#51-实机诊断包)。
+### Ball Trail & Haptic Feedback
 
-核心事件包含 `PADDLE_HIT`、`HIT_RESPONSE`、`RACKET_MOTION`、`NEAR_MISS`、`MISS_POSE` 和 `AI_DECISION`。难度变化写入 AI 决策及 JSONL `ai_difficulty`；比赛阶段变化写入 JSONL `match_phase`，同时保留难度、比分与发球方，便于区分喂球策略和死球期碰撞。周期观测为 10 Hz，不能单独还原毫秒级触球时序；使用[近拍捕获与独立分析](pico-collision-capture.md)核对实体碰撞、禁用的球拍和显示姿态差异。
+The ball trail uses a fixed monochrome white ribbon; ball speed only controls the minimum threshold (`TRAIL_MIN_SPEED`) below which the trail clears. When tuning trail opacity or length, inspect actual speed distributions from `trajectory_sample` and `paddle_hit` telemetry in `tests/results/`, and verify readability inside the headset.
 
-报告问题时记录引擎版本、平台、头显 / runtime、复现步骤、当前质量设置及相关日志。当前正式 APK 与交互式诊断 APK 均忽略遗留 `performance.json`；旧包和桌面配置仍可能覆盖质量参数，复测前应确认构建模式。
+Paddle impact haptics use standard OpenXR `haptic` output actions bound for PICO 4, Oculus Touch, and Khronos generic controllers in `openxr_action_map.tres`, avoiding vendor-specific code branches. `PADDLE_HAPTIC_*` maps relative normal impact speed (typically 2.5–6.5 m/s in rallies, ~10 m/s on smashes) to 0.18–1.0 amplitude, 35–85 ms duration, and 160 Hz frequency (compatible with the PICO 4 broadband actuator's 50–500 Hz range; avoid 0 Hz or sub-20 ms pulses on the hit path). Perceived strength, latency, and frame stability must be verified on device.
 
-## 版本管理
+## Internationalization (i18n)
 
-提交源码、场景、运行资源、导入设置、UID、测试固定输入及维护文档。生成结果、编辑器缓存、工具链和签名文件由 [.gitignore](../.gitignore) 排除。
+All user-facing text is centralized in [scripts/i18n.gd](../scripts/i18n.gd) (`I18n`), supporting English (`en`) and Simplified Chinese (`zh`):
 
-仓库保留线性 HDR EXR 供调色和 `--linear-atlas` 验证，其中大厅图集约 192 MiB。当前为本地 Git 仓库；若后续托管平台限制单文件大小，应在首次推送前规划 Git LFS 或独立资源存储，并同步更新资源获取步骤。
+- On startup, `I18n` checks for `--locale=<code>` CLI overrides and otherwise inspects `OS.get_locale()`. Any `zh*` locale resolves to `"zh"`; all other or empty locales fall back to `"en"`.
+- Translation parity between `_EN` and `_ZH` is enforced automatically by `tests/menu_flow_test.gd`, alongside dynamic UI switching checks across `GameMenu`, `GameHUD`, and `ServeIndicator`.
+- Never hardcode user-visible strings directly in scripts; add keys to both `_EN` and `_ZH` in `scripts/i18n.gd` and route UI updates through `I18n.t()` / `I18n.tf()`.
+
+## Logging & Issue Reproduction
+
+Desktop debug builds and `--debug-log` runs enable telemetry logging; on Android, detailed telemetry is enabled only in diagnostics APKs and disabled in release APKs. Desktop logs write to `debug_session.log` in the project root (falling back to `user://` if unwritable); Android writes per-session logs under the app-specific external `debug_logs/` directory for ADB retrieval. Pass `--no-debug-log` to suppress player logs (used by automated test runners by default). See [Android / PICO Build Guide](apk-build.md#51-interactive-diagnostics-apk) for diagnostics APK packaging and log extraction.
+
+Core logged events include `PADDLE_HIT`, `HIT_RESPONSE`, `RACKET_MOTION`, `NEAR_MISS`, `MISS_POSE`, and `AI_DECISION`. Difficulty changes emit `ai_difficulty` JSONL records, and match phase transitions emit `match_phase` JSONL records containing difficulty, score, and server state. Periodic telemetry runs at 10 Hz and cannot reconstruct millisecond-level contact timing on its own; use [Close-Range Collision Capture](pico-collision-capture.md) for sub-frame contact and pose-offset auditing.
+
+When filing bug reports, include engine version, target platform, headset/OpenXR runtime, reproduction steps, active quality settings, and relevant logs. Both release and interactive diagnostics APKs ignore legacy `performance.json` overrides; confirm the build mode before re-testing older configurations.
+
+## Version Control
+
+Commit source scripts, scenes, runtime assets, `.import` settings, `.uid` files, test fixtures, and documentation. Generated outputs, editor caches, local toolchains, and signing credentials are excluded by [.gitignore](../.gitignore).
+
+The repository retains linear HDR EXR lightmap atlases for color grading and `--linear-atlas` verification (the hall atlas is ~192 MiB). If hosting on a platform with strict single-file size limits, configure Git LFS or external asset storage prior to pushing and update checkout instructions accordingly.

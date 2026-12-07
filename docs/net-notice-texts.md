@@ -1,123 +1,90 @@
-# 球网提示文本清单（NetNotice）
+# Net Notice & UI Copy Reference (NetNotice & I18n)
 
-本文记录球网上方提示的实际文案、显示时机与持续时间。实现位于 [hud.gd](../scripts/hud.gd)、
-[match_controller.gd](../scripts/match_controller.gd) 和
-[online_match.gd](../scripts/online/online_match.gd)。联机比赛复用单机同一套显示逻辑与文案。
+This document specifies the wording, display timing, colors, and localization keys for in-match notices rendered above the net (`HUD/NetNotice`). Implementations live in [scripts/i18n.gd](../scripts/i18n.gd), [scripts/hud.gd](../scripts/hud.gd), [scripts/match_controller.gd](../scripts/match_controller.gd), and [scripts/online/online_match.gd](../scripts/online/online_match.gd). Online matches reuse the exact single-player notice wording, colors, and presentation rules.
 
-## 1. 显示机制
+## 1. Display Behavior
 
-- 提示节点为 `HUD/NetNotice`，默认世界坐标 `(0, 1.20, 0)`；暂停或赛后菜单打开时，提示临时移到 `(0, 2.20, 0)` 以避免被面板遮挡，关闭菜单后复位。
-- 比赛模式只显示一行主标签；训练场可同时显示主标签与统计副标签。
-- `show_reason()` 的持续时间为 `0` 时常驻；普通限时提示不能覆盖常驻提示。
-- 得分、失分停顿为 `2.15` 秒（`POINT_PAUSE`）。
-- 比赛结果一直显示到玩家开始新比赛，包括赛后菜单打开和关闭期间。
-- 联机比赛进行中与单机一致：`WAITING_SERVE` / `RALLY` 等普通状态只写入 `set_status()` 供暂停快照读取，不显示球网提示；`POINT` 的得分/失分/LET 和 `GAME_OVER` 通过 `show_reason()` 显示，文本与颜色沿用下方单机清单。联机得分/失分停留时间跟随中继 `POINT` 阶段（2.0 秒），LET 跟随中继 `LET` 阶段（1.5 秒）。
+- **Node & Positioning**: `HUD/NetNotice` defaults to world coordinates `(0, 1.20, 0)`. When a pause or post-match menu is open, `set_notice_above_menu(true)` raises it temporarily to `(0, 2.20, 0)` so the floating menu never obscures the notice; closing the menu restores `(0, 1.20, 0)`.
+- **Labels**: Match modes show only the primary notice line; Test Range mode displays both the primary label and live telemetry sub-label.
+- **Persistence**: `show_reason(..., duration = 0.0)` creates a persistent notice (pause or final match result) that transient timed notices cannot overwrite.
+- **Timing**: Single-player point notices display for `2.15 s` (`POINT_PAUSE`); online point notices follow the relay `POINT` phase (`2.0 s`), and online `LET` notices follow the relay `LET` phase (`1.5 s`). Match results persist until a new match starts.
+- **Silent Live States**: Ordinary `WAITING_SERVE` and `RALLY` statuses update `set_status()` for logging/snapshots only and do not pop up over the net.
+- **Internationalization**: Active strings follow the system locale (`OS.get_locale()`), matching Simplified Chinese (`zh*`) to `zh` and falling back to English (`en`) for all other locales.
 
-| 颜色 | RGB | 用途 |
-|---|---|---|
-| 绿色 | `(0.30, 0.95, 0.40)` | 得分、比赛获胜 |
-| 橙色 | `(1.00, 0.60, 0.18)` | 失分原因、比赛结束 |
-| 白色 | `(1.00, 1.00, 1.00)` | 发球重试、LET |
-| 米白 | `(1.00, 0.94, 0.79)` | 训练场模式切换 |
-| 米色 | `(0.94, 0.88, 0.72)` | 暂停 |
-| 浅蓝 | `(0.72, 0.92, 1.00)` | 训练场状态 |
+| Color | RGB | Usage |
+| --- | --- | --- |
+| Green | `(0.30, 0.95, 0.40)` | Point won, match victory |
+| Orange | `(1.00, 0.60, 0.18)` | Point-loss reason, match defeat |
+| White | `(1.00, 1.00, 1.00)` | Serve retry, LET |
+| Warm White | `(1.00, 0.94, 0.79)` | Test Range mode switch toast |
+| Beige | `(0.94, 0.88, 0.72)` | Paused |
+| Light Blue | `(0.72, 0.92, 1.00)` | Test Range live telemetry |
 
-## 2. 得分（玩家赢分）
+## 2. Point Won (Player Scores)
 
-| 显示文本 | 持续时间 | 显示时机 |
-|---|---|---|
-| `得分！` | 2.15 秒 | 玩家赢下这一分，只显示结果，不带原因；若整场结束，停顿后显示比赛结果。 |
+| Key | English (`en`) | Chinese (`zh`) | Duration | Trigger |
+| --- | --- | --- | --- | --- |
+| `notice.point_won` | `Point!` | `得分！` | 2.15 s (SP) / 2.0 s (Online) | Player wins the rally (result only, no reason suffix) |
 
-实现：`MatchController._award_point()`。
+## 3. Point Lost (Opponent Scores)
 
-## 3. 失分（玩家丢分）
+Displays the concise fault reason only (no `"Point Lost"` / `"失分"` prefix), in orange for 2.15 s (SP) / 2.0 s (Online).
 
-仅显示原因，不带“失分”前缀。颜色为橙色，持续 2.15 秒。
+| Key | English (`en`) | Chinese (`zh`) | Trigger |
+| --- | --- | --- | --- |
+| `notice.reach_over` | `Reach Over` | `越网击球` | Player contacted the ball over the net |
+| `notice.double_hit` | `Double Hit` | `连击` | Two separate strokes by the same player (`new_stroke=true`) |
+| `notice.volley` | `Volley` | `未落台击球` | Receiver struck an incoming shot before it bounced |
+| `notice.illegal_serve` | `Illegal Serve` | `发球违例` | Serve did not bounce on the server's own side first |
+| `notice.serve_fault` | `Serve Fault` | `发球失误` | Serve bounced twice on server's side or hit the net without reaching receiver's court |
+| `notice.return_fault` | `Return Fault` | `回球失误` | Return landed on hitter's own side or missed a legal bounce |
+| `notice.missed_serve` | `Missed Serve` | `接球失误` | Receiver failed to return a legal serve |
+| `notice.double_bounce` | `Double Bounce` | `二次落台` | Incoming ball bounced twice on the receiver's side |
+| `notice.out` | `Out` | `回球出界` | Return hit the vertical table side or exited play without landing in |
+| `notice.serve_out` | `Serve Out` | `发球出界` | Serve exited play without bouncing legally on receiver's half |
 
-| 显示文本 | 触发场景 |
-|---|---|
-| `越网击球` | 当前游戏的越网击球判定触发。 |
-| `连击` | 同一方连续发生两次独立击球。原生物理按球与拍面/拍柄的明确分离区分击球；同次挥拍持续接触或轻擦仍有物理响应，但只计一次击球。 |
-| `未落台击球` | 对方来球尚未触及本方台区就被击打。 |
-| `发球违例` | 发球未先触及发球员本方台区。 |
-| `发球失误` | 发球在本方台区再次弹跳、落回本方台区，或触网后未到达接球方台区，未完成合法发球。 |
-| `回球失误` | 还击落回本方台区，或未能接回已合法落台的来球。 |
-| `接球失误` | 未能接回对方发球。 |
-| `二次落台` | 对方来球在本方台区再次弹跳，未被还击。 |
-| `回球出界` | 还击首次碰到球台垂直侧面或飞出比赛区域，未在接球方台区合法落台。台面上沿擦边属于有效落台。 |
-| `发球出界` | 发球未在接球方台区合法落台就离开比赛区域。 |
+## 4. Serve Retry (`TOSS` Phase)
 
-实现：`_award_point()` 与 `_short_reason()`。上述文案描述当前游戏判定；本次文案调整不等同于新增完整的裁判规则实现。
+Displayed in white for 2.0 s via `_retry_serve()`; resets serve without changing the score.
 
-## 4. 发球重试（TOSS 阶段）
+| Key | English (`en`) | Chinese (`zh`) | Trigger |
+| --- | --- | --- | --- |
+| `notice.serve_missed` | `Serve Missed` | `发球失败` | Ball not struck within 4.2 s of toss |
+| `notice.toss_hit_table` | `Toss Hit Table` | `抛球落台` | Tossed ball touched the table before being struck |
+| `notice.net_serve` | `Net Serve` | `发球触网` | Unstruck serve touched the net during toss |
+| `notice.serve_edge` | `Serve Edge` | `发球碰边` | Unstruck serve clipped the table edge during toss |
 
-白色，持续 2 秒；重新准备发球，不改变比分。
+## 5. LET & Timeout
 
-| 显示文本 | 触发时机 |
-|---|---|
-| `发球失败` | 抛球后 4.2 秒内没有击中球。 |
-| `抛球落台` | 发球时抛出的球尚未被击打就落到台面。 |
-| `发球触网` | 尚未完成击球的发球准备阶段触网。 |
-| `发球碰边` | 尚未完成击球的发球准备阶段碰到球台边缘。 |
+Live net touches during flight remain silent until the ball resolves as a legal LET, fault, or rally continuation. LET notices display in white for 1.85 s (SP) / 1.5 s (Online).
 
-实现：`_retry_serve()`。
+| Key | English (`en`) | Chinese (`zh`) | Trigger |
+| --- | --- | --- | --- |
+| `notice.net_serve` | `Net Serve` | `发球触网` | Serve touched own side, clipped the net, and landed legally (or was obstructed after first bounce) |
+| `notice.serve_timeout` | `Serve Timeout` | `发球超时` | Single-player 25 s stall safeguard (replays point without score change) |
+| `notice.rally_timeout` | `Rally Timeout` | `回合超时` | Online relay 25 s stall safeguard (replays point without score change) |
 
-## 5. LET 重发
+## 6. Pause & Match End
 
-活球飞行中的发球擦网与回合擦网**不弹出提示**，只在有确定结果（LET 重发、得分、失分或发球重试）时显示球网上方提示；开始新一轮抛球或击出发球时也会清掉残留的发球重试提示。
+| Key | English (`en`) | Chinese (`zh`) | Color | Duration | Trigger |
+| --- | --- | --- | --- | --- | --- |
+| `notice.paused` | `Paused` | `暂停` | Beige | Persistent until resume/restart | Single-player pause menu opened |
+| `notice.match_won` | `Victory` | `比赛获胜` | Green | Persistent until new match | Local player wins the match |
+| `notice.match_lost` | `Match Over` | `比赛结束` | Orange | Persistent until new match | Local player loses the match |
 
-LET 为白色，持续 1.85 秒，不附加“重发”后缀。
+## 7. Physics Test Range Mode
 
-| 显示文本 | 触发时机 |
-|---|---|
-| `发球触网` | 发球已先合法触及发球方台区，擦网后合法触及接球方台区，或在该次合法首次落台后被接发球方提前击打，判 LET。未先落本方台区仍判发球违例。 |
-| `发球超时` / `回合超时` | 25 秒无新击球的卡球保护触发，重新发球，不改变比分。单机文案为 `发球超时`，联机中继使用 `回合超时`。 |
+Mode transitions display a 1.2 s toast (`lab.drop_30`, `lab.drop_100`, `lab.topspin`, `lab.backspin`, `lab.sidespin`, `lab.feed`, `lab.serve`). Live telemetry refreshes every 0.12 s using `lab.bounce_fmt`, `lab.impact_fmt`, `lab.falling_fmt`, `lab.ball_fmt`, `lab.spin_fmt`, and `lab.mode_hint`.
 
-实现：`_call_let()`。25 秒保护沿用既有计时行为，该文案不是乒乓球竞赛规则中的正式超时罚则；联机中继的 `MatchAuthority` 同样在 25 秒无新击球时置 `POINT` 并重新发球。
+## 8. Other UI Copy
 
-## 6. 暂停与赛末提示
+- **Wall Scoreboard** (`scripts/hud.gd`): `hud.score_line` (`"You %d:%d Opp"` / `"你 %d:%d 对手"`) and `hud.match_score_line` (`"Match %d:%d"` / `"总比分 %d:%d"`), or `hud.test_range` / `hud.physics_lab` in Test Range mode.
+- **Serve Prompt** (`scripts/serve_indicator.gd`): `hud.serve_instruction` (`"Press Trigger / Grip to Serve"` / `"按下扳机键 / 侧键发球"`).
+- **Menus & Online Notices**: All mode/setup/room/password UI strings are defined in [scripts/i18n.gd](../scripts/i18n.gd) and rendered by [scripts/game_menu.gd](../scripts/game_menu.gd) and [scripts/main.gd](../scripts/main.gd).
 
-| 显示文本 | 颜色 | 持续时间 | 显示时机 |
-|---|---|---|---|
-| `暂停` | 米色 | 直到恢复比赛或重新开始 | 比赛中打开暂停菜单。 |
-| `比赛获胜` | 绿色 | 直到开始新比赛 | 玩家赢下整场比赛；打开或关闭赛后菜单不会覆盖或清除。 |
-| `比赛结束` | 橙色 | 直到开始新比赛 | 玩家输掉整场比赛；打开或关闭赛后菜单不会覆盖或清除。 |
+## 9. Rule & Terminology References
 
-实现：`_finish_game()`、`toggle_pause()`、`start_match()`。
+- [ITTF Handbook (The Laws of Table Tennis)](https://documents.ittf.sport/sites/default/files/public/2022-02/ITTF_HB_2022_clean_v1_0.pdf)
+- Notice phrasing uses player-facing court terms (`Serve Fault`, `Return Fault`, `Volley`, `Double Hit`) rather than verbose referee clauses; `Volley` specifically distinguishes striking before the ball bounces from ITTF's body-contact "Obstruction" rule.
 
-## 7. 训练场（物理实验）模式
-
-### 模式切换
-
-切换模式时显示 1.2 秒：
-
-`落球 30 厘米`、`落球 100 厘米`、`上旋球`、`下旋球`、`侧旋球`、`连续喂球`、`发球练习`。
-
-### 持续状态
-
-训练场每 0.12 秒刷新 `set_status()`；每次保持约 0.35 秒，效果上持续显示。
-
-| 模式 | 主标签 | 副标签 |
-|---|---|---|
-| 落球 30 厘米（未弹起） | `落球 30 厘米` | `下落中  目标 0.23-0.26 m  \|  A/X 切换模式` |
-| 落球 30 厘米（已弹起） | `落球 30 厘米   回弹 {高度} m` | `碰撞速度 {碰撞速度} m/s  \|  目标 0.23-0.26 m  \|  A/X 切换模式` |
-| 落球 100 厘米（未弹起） | `落球 100 厘米` | `下落中  目标 0.55-0.85 m  \|  A/X 切换模式` |
-| 落球 100 厘米（已弹起） | `落球 100 厘米   回弹 {高度} m` | `碰撞速度 {碰撞速度} m/s  \|  目标 0.55-0.85 m  \|  A/X 切换模式` |
-| 上旋球 / 下旋球 / 侧旋球 / 连续喂球 / 发球练习 | `{模式名}   球速 {球速} m/s` | `旋转 {转速} rad/s  \|  弹跳次数 {次数}  \|  A/X 切换模式` |
-
-高度与碰撞速度保留两位小数，球速保留一位小数，转速与次数取整数。实现见 [test_range.gd](../scripts/test_range.gd)。
-
-## 8. 其他界面文字
-
-- 墙面计分板第一行：`你 {玩家分}:{对手分} 对手`；第二行：`总比分 {玩家局数}:{对手局数}`。训练场显示 `训练场` 和 `物理实验`。
-- 球附近的发球指引：`按下扳机键 / 侧键发球`，由 [serve_indicator.gd](../scripts/serve_indicator.gd) 创建，跟随球或手。
-- 菜单文字由 [game_menu.gd](../scripts/game_menu.gd) 绘制。
-
-## 9. 术语与规则参考
-
-- [ITTF Handbook 2022（官方手册，含 The Laws of Table Tennis）](https://documents.ittf.sport/sites/default/files/public/2022-02/ITTF_HB_2022_clean_v1_0.pdf)。
-- 中国乒乓球协会《乒乓球竞赛规则（2022）》（北京体育大学出版社，据 ITTF 2022 Handbook 编译的中英文对照版）：[书目信息](https://weread.qq.com/web/bookDetail/84332fb0811e7e213g01970a)。
-- 规则条文中的“连击”“阻挡”“重发球”“合法还击”等是裁判用语。界面提示按比赛语境采用“发球失误”“接球失误”“回球失误”“回球出界”等判罚名称，不直接照搬“未能合法还击”这类裁判结论。
-- 规则中的“阻挡”特指球触及运动员或其穿戴物品，不等同于本游戏的“未落台击球”，因此界面不混用。
-
-回归测试见 [menu_flow_test.gd](../tests/menu_flow_test.gd) 和 [physics_test.gd](../tests/physics_test.gd)。
+Regression coverage: [tests/menu_flow_test.gd](../tests/menu_flow_test.gd) and [tests/physics_test.gd](../tests/physics_test.gd).

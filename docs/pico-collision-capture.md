@@ -4,7 +4,7 @@ Collision capture is opt-in and intended for interactive reproduction of paddle 
 
 ## Enable and collect
 
-Build and install the [interactive diagnostic APK](apk-build.md#51-实机诊断包) with `--diagnostics` (Linux) or `-Diagnostics` (Windows). It enables `physics/telemetry/enabled` and `physics/telemetry/collision_capture`, keeps normal graphics and live input, and ignores old performance overrides. The package is `com.miragevr.debug_tt`; Android JSONL is written to `/sdcard/Android/data/com.miragevr.debug_tt/files/physics_telemetry`. The desktop destination remains `user://physics_telemetry`.
+Build and install the [interactive diagnostic APK](apk-build.md#51-interactive-diagnostics-apk) with `--diagnostics` (Linux) or `-Diagnostics` (Windows). It enables `physics/telemetry/enabled` and `physics/telemetry/collision_capture`, keeps normal graphics and live input, and ignores old performance overrides. The package is `com.miragevr.debug_tt`; Android JSONL is written to `/sdcard/Android/data/com.miragevr.debug_tt/files/physics_telemetry`. The desktop destination remains `user://physics_telemetry`.
 
 ```bash
 adb -s DEVICE_SERIAL shell am start -n com.miragevr.debug_tt/com.godot.game.GodotAppLauncher
@@ -71,26 +71,12 @@ The existing JSONL envelope remains schema version 1: `event`, `monotonic_us`, `
 
 Native per-paddle counters include `episode_at_start`, `cooldown_at_start_s`, `episode_skip_substeps`, `cooldown_skip_substeps`, `sweeps`, `blade_candidates`, `handle_candidates`, and `separating_candidates`. Counts describe substep queries, so they may exceed one per physics tick. A candidate can lose to an earlier table/other contact. Contact episode/cooldown state persists between ticks and is reset on a ball reset.
 
-## Proven source defect and verification
-
-The native solver previously evaluated angular contact velocity using the COM at the coarse tick's start:
-
-```text
-v_point = v_com + angular_velocity cross (contact_point - initial_com)
-```
-
-The bat's collision geometry had already moved to the contact pose. This mixed time frames. The solver now obtains local COM from the initial pose, transforms it through the interpolated contact pose, and uses that world COM in both the approach filter and impulse.
-
-One deterministic 90 Hz regression uses a 10 m/s translating bat, 25 rad/s wrist rotation and a contact at 5.945 ms. The old point-velocity Z component was -1.405 m/s versus the correct +0.081 m/s, an error of 1.486 m/s. A second regression uses a ball velocity `(10, 0, -0.5)` with an initial 3 mm face gap; the old COM makes the real approaching hit appear separating and rejects it. Both regressions now pass. This proves a source bug capable of missed contacts and wrong impulses; it does not by itself prove that every reported device symptom had this cause.
-
 Commands for scoped verification:
 
 ```bash
 CARGO_HOME="$PWD/.cargo-cache" cargo test --locked --manifest-path rust/Cargo.toml -p pingpong_core
 python3 tests/analyze_pico_collisions_test.py
-XDG_CONFIG_HOME="$PWD/.godot_localappdata" XDG_DATA_HOME="$PWD/.godot_appdata" godot --headless --xr-mode off --path . --script tests/collision_capture_test.gd
+godot --headless --xr-mode off --path . --script tests/collision_capture_test.gd
 ```
 
-The capture smoke needs a rebuilt host extension exposing `RustBallKernel.set_collision_capture`. It checks actual serialization, native diagnostics/contact center positions, capture clocks and proximity gating. The Python unit cases are explicitly synthetic and exercise independent geometry, tangent uncertainty, cooldown/episode separation, missing diagnostics, flight-replay mismatch, visual-only overlap, contact-time COM and normal restitution.
-
-Scoped validation on 2026-11-03: Rust core 22 unit tests + 1 allocation check + 4 property tests passed; bridge `cargo check` passed; Python 12 tests passed; Godot capture smoke 10 checks passed without warnings/errors. An actual simulated native capture contained 1 rubber hit and 7 subsequent contact-free ticks: free-flight endpoint residual max 0.0000985 mm, rubber outgoing velocity residual 2.04e-7 m/s, direction residual 8.54e-7 degrees, point velocity residual zero. Those values validate analyzer parity on a simulated fixture, not PICO tracking accuracy or device miss rate.
+`collision_capture_test.gd` verifies serialization, native contact center positions, capture clocks, and proximity gating, while `analyze_pico_collisions_test.py` validates geometric miss classification, contact-time COM velocity calculation, and rubber restitution evaluation.
